@@ -1,6 +1,7 @@
 export function offerInstallation() {
   if (!window.isSecureContext) return;
   const manifest = document.querySelector('link[rel="manifest"]');
+  if (!manifest) return;
   if (manifest && navigator.serviceWorker) {
     navigator.serviceWorker.register(new URL('service-worker.js', manifest.href))
       .then((registration) => registration.update())

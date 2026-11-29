@@ -2,7 +2,7 @@
 // open and the player rebuilds, and gates that unlock new compounds.
 // Layout data lives in layout.js; collisions/bullets use the same pieces.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from './three-BufferGeometryUtils.js';
 import { ZONES, GATES, WALLS, GATE_W, WINDOW_W, WALL_H, SILL_H, zoneAt, zoneIndex, zoneDistance } from './layout.js';
 import { label } from './sprites.js';
 

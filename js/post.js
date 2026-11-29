@@ -6,7 +6,7 @@
 //    S-curve contrast, saturation, warm highlights / cool shadows, vignette,
 //    subtle film grain and lens fringing toward the frame edges.
 import * as THREE from 'three';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { ShaderPass } from './three-ShaderPass.js';
 
 const FOG_BASE = -3.0;    // height where the fog is thickest (water level)
 const FOG_FALLOFF = 0.045; // how quickly it thins with altitude (per metre)

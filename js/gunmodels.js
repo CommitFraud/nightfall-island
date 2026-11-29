@@ -5,8 +5,8 @@
 // each gun is only a handful of draw calls; moving parts (slide, bolt, pump,
 // magazine, hands) stay separate so they can be animated.
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { RoundedBoxGeometry } from './three-RoundedBoxGeometry.js';
+import { mergeGeometries } from './three-BufferGeometryUtils.js';
 import { tfbm, makeWorley, hash, heightToNormals, dataTex } from './textures.js';
 
 // --- texture kit ---------------------------------------------------------------

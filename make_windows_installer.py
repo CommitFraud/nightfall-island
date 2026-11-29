@@ -27,10 +27,15 @@ def main():
         raise SystemExit("Cached Python download checksum did not match.")
     compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
     setup = release / "NightfallIslandSetup.exe"
+    launcher = release / "NightfallIsland.exe"
+    subprocess.run([str(compiler), "/nologo", "/target:winexe", "/platform:x64", f"/out:{launcher}",
+                    "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll",
+                    str(ROOT / "installer/Launcher.cs")], check=True)
     subprocess.run([str(compiler), "/nologo", "/target:winexe", "/platform:x64",
                     f"/out:{setup}", "/r:System.Windows.Forms.dll", "/r:Microsoft.CSharp.dll",
                     "/r:System.IO.Compression.dll", "/r:System.IO.Compression.FileSystem.dll",
                     f"/resource:{release / 'NightfallIsland.zip'},Game", f"/resource:{bundled},Runtime",
+                    f"/resource:{launcher},Launcher",
                     str(ROOT / "installer/Setup.cs")], check=True)
     shutil.copyfile(setup, ROOT / setup.name)
     print(f"Built {setup.name}")

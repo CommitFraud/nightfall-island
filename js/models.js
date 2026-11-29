@@ -2,7 +2,7 @@
 // grass blades and coins. Every builder returns plain BufferGeometries so
 // the world can draw each variant as a single InstancedMesh.
 import * as THREE from 'three';
-import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from './three-BufferGeometryUtils.js';
 
 // --- 3D value noise (deterministic) ---------------------------------------
 function hash3(x, y, z) {

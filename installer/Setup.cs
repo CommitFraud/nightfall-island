@@ -44,10 +44,13 @@ internal static class Setup
             if (Array.IndexOf(paths, "..") < 0)
                 File.AppendAllText(pathConfig, Environment.NewLine + ".." + Environment.NewLine);
 
-            string executable = Path.Combine(runtime, "python.exe");
+            string executable = Path.Combine(folder, "NightfallIsland.exe");
+            using (Stream payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("Launcher"))
+            using (FileStream output = File.Create(executable))
+                payload.CopyTo(output);
             CreateShortcut(Environment.SpecialFolder.DesktopDirectory, executable, folder);
             CreateShortcut(Environment.SpecialFolder.Programs, executable, folder);
-            Process.Start(new ProcessStartInfo(executable, "server.py") { WorkingDirectory = folder });
+            Process.Start(new ProcessStartInfo(executable) { WorkingDirectory = folder });
         }
         catch (Exception error)
         {
@@ -84,7 +87,7 @@ internal static class Setup
         dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
         dynamic shortcut = shell.CreateShortcut(shortcutPath);
         shortcut.TargetPath = executable;
-        shortcut.Arguments = "server.py";
+        shortcut.Arguments = "";
         shortcut.WorkingDirectory = directory;
         shortcut.Description = "Play Nightfall Island";
         shortcut.Save();

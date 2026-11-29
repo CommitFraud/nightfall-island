@@ -2,7 +2,7 @@
 // Because the sun disc is bright and terrain/trees occlude it in the base
 // image, smearing toward the sun produces convincing light shafts.
 import * as THREE from 'three';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { ShaderPass } from './three-ShaderPass.js';
 
 const GodRaysShader = {
   uniforms: {

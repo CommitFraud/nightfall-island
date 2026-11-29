@@ -1,5 +1,5 @@
 self.nightfallRelease = {
-  "version": "1.3.0",
+  "version": "1.3.1",
   "assets": [
     "./",
     "manifest.webmanifest",
@@ -32,6 +32,7 @@ self.nightfallRelease = {
     "js/settings.js",
     "js/sprites.js",
     "js/textures.js",
+    "js/three-BufferGeometryUtils.js",
     "js/three-CopyShader.js",
     "js/three-EffectComposer.js",
     "js/three-LuminosityHighPassShader.js",
@@ -40,6 +41,7 @@ self.nightfallRelease = {
     "js/three-OutputShader.js",
     "js/three-Pass.js",
     "js/three-RenderPass.js",
+    "js/three-RoundedBoxGeometry.js",
     "js/three-SSAOPass.js",
     "js/three-SSAOShader.js",
     "js/three-ShaderPass.js",

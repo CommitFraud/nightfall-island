@@ -3,7 +3,7 @@
 // rounded end caps and smooth shared normals, plus a little organic noise.
 // The head is a sphere sculpted into a skull: sockets, brow, nose, cheeks.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries } from './three-BufferGeometryUtils.js';
 import { fbm3 } from './models.js';
 
 // rings: [{ y, rx, rz, cx?, cz? }] from one end to the other.

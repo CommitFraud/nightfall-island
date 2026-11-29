@@ -6,9 +6,9 @@ npm install, and no image, model or sound files: everything is generated in
 code at startup.
 
 On Windows, open `NightfallIslandSetup.exe` once and use the Nightfall
-Island desktop or Start menu shortcut. On mobile, open the site and use
-**Install game**. After the browser has downloaded its files, solo play
-works offline. Internet multiplayer uses the hosted game server.
+Island desktop or Start menu shortcut. It starts the local server and opens
+the game in a dedicated window. Solo play works offline. The public download
+page provides the Windows installer. A native mobile installer is unavailable.
 
 ## The game
 

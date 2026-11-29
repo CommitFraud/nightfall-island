@@ -791,6 +791,15 @@ async def run(launcher):
         import webbrowser
         webbrowser.open(url)
     async with listener:
+        if args.launcher_dir:
+            ready = os.path.join(args.launcher_dir, "ready")
+            with open(ready + ".tmp", "w", encoding="ascii") as handle:
+                handle.write(url)
+            os.replace(ready + ".tmp", ready)
+            while not launcher.restart.is_set() and not os.path.exists(os.path.join(args.launcher_dir, "stop")):
+                await asyncio.sleep(0.25)
+            if not launcher.restart.is_set():
+                return
         await launcher.restart.wait()
         await asyncio.sleep(0.5)  # let the reply reach the page
 
@@ -804,6 +813,7 @@ def main():
                         help="IPv4 interface (127.0.0.1 = testing on this computer only)")
     parser.add_argument("--worlds-dir", default=os.path.join(ROOT, "worlds"))
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--launcher-dir", help=argparse.SUPPRESS)
     parser.add_argument("--skip-startup-update", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--online", action="store_true", help="shared server for browser-hosted rooms")
     parser.add_argument("--public-url", default=os.environ.get("NIGHTFALL_PUBLIC_URL") or

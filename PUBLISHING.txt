@@ -35,8 +35,7 @@ EVERY UPDATE
      line about what changed.
   3. Commit NightfallIslandSetup.exe, NightfallIsland.zip, and version.json
      in the root of the GitHub Pages publishing branch together. Include
-     index.html, js/, css/, manifest.webmanifest, service-worker.js and the
-     icons so phones can install and cache the browser game.
+     index.html so GitHub Pages shows the Windows download.
      On 64-bit Windows, make-release.bat builds the installer as well.
      The installer is unsigned and includes a verified Python runtime.
   Players receive the update the next time they open the game online.

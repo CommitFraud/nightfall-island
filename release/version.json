@@ -1,0 +1,6 @@
+{
+  "version": "1.3.1",
+  "url": "NightfallIsland.zip",
+  "sha256": "0b9bf166d1f23265bf087304aa9f6265ffd959469a8644957942bbc7b9276567",
+  "notes": "Fix offline game startup and add a guided Windows launcher."
+}

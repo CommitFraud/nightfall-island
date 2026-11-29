@@ -14,7 +14,11 @@ async function launch() {
     await import('./main.js');
   } catch (error) {
     document.getElementById('loadingText').textContent =
-      'The game couldn’t load. Open it in a browser with WebGL 2 and check your internet connection, then reload.';
+      /WebGL/i.test(error.message)
+        ? 'The game could not start WebGL. Check that hardware acceleration is enabled.'
+        : 'The game files couldn’t load. Retry, or run the latest Nightfall Island installer.';
+    document.querySelector('.loading-bar').hidden = true;
+    document.getElementById('retryGame').hidden = false;
     console.error(error);
   }
 }
