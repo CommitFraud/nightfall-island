@@ -5,6 +5,39 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#101412">
   <title>Nightfall Island — Zombie Survival</title>
+  <script>
+    if (location.hostname.endsWith('.github.io')) document.documentElement.classList.add('download-page');
+  </script>
+  <style>
+    #downloadPage { display: none; }
+    .download-page body {
+      margin: 0;
+      background: #101412;
+      color: #eef1ea;
+      font-family: system-ui, sans-serif;
+    }
+    .download-page body > :not(#downloadPage) { display: none !important; }
+    .download-page #downloadPage {
+      box-sizing: border-box;
+      min-height: 100svh;
+      display: grid;
+      place-content: center;
+      padding: 24px;
+      text-align: center;
+    }
+    #downloadPage h1 { margin: 0 0 20px; font-size: clamp(2rem, 8vw, 3.5rem); }
+    #downloadPage a {
+      padding: 14px 20px;
+      border-radius: 8px;
+      background: #e9b949;
+      color: #181309;
+      font-weight: 700;
+      text-decoration: none;
+    }
+    #downloadPage a:hover { background: #f4c95e; }
+    #downloadPage a:focus-visible { outline: 2px solid #fff; outline-offset: 4px; }
+    #downloadPage p { margin: 16px 0 0; color: #c3c9c5; }
+  </style>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/icon-192.png">
   <link rel="stylesheet" href="css/style.css">
@@ -18,6 +51,11 @@
   </script>
 </head>
 <body>
+  <main id="downloadPage">
+    <h1>Nightfall Island</h1>
+    <a href="NightfallIsland.zip" download>Download Nightfall Island</a>
+    <p>Windows · Extract the ZIP, then open <code>start.bat</code>.</p>
+  </main>
   <section id="browserHandoff" class="menu" hidden>
     <div class="menu-card">
       <div class="menu-heading">Open Nightfall Island in your browser</div>
@@ -229,6 +267,8 @@
       </div>
     </div>
   </div>
-  <script type="module" src="js/launch.js"></script>
+  <script type="module">
+    if (!document.documentElement.classList.contains('download-page')) import('./js/launch.js');
+  </script>
 </body>
 </html>
