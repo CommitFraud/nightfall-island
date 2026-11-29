@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101412">
+  <title>Nightfall Island — Zombie Survival</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.1/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <section id="browserHandoff" class="menu" hidden>
+    <div class="menu-card">
+      <div class="menu-heading">Open Nightfall Island in your browser</div>
+      <p>Use the app’s menu to open this invite in your browser, or copy the link below.</p>
+      <a id="openChrome" class="btn primary" hidden>Open in Chrome</a>
+      <input id="browserInvite" readonly aria-label="Invite link">
+      <button id="copyBrowserInvite" class="btn" type="button">Copy invite link</button>
+      <small id="browserInviteStatus" role="status"></small>
+    </div>
+  </section>
+  <div id="hud">
+    <div id="scope"><div class="reticle"><i class="h"></i><i class="v"></i><i class="h thick left"></i><i class="h thick right"></i><i class="v thick bottom"></i><span></span></div></div>
+    <div id="vignette"></div>
+    <div id="hurtFlash"></div>
+    <div id="screenFlash"></div>
+
+    <div id="crosshair"><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i><span class="dot"></span></div>
+    <div id="hitmarker"><i></i><i></i><i></i><i></i></div>
+    <div id="dmgNums"></div>
+    <div id="chatLog" aria-live="polite"></div>
+    <form id="chatForm" hidden>
+      <input id="chatInput" aria-label="Chat message" type="text" maxlength="120" placeholder="Say something…" enterkeyhint="send" autocomplete="off">
+      <button class="btn small" type="submit">Send</button>
+      <button class="btn small" id="btnCloseChat" type="button">Close</button>
+    </form>
+    <p id="waitingForHost" hidden>Ready. Waiting for the host to start.</p>
+    <div id="dmgDir"></div>
+    <div id="stamina"><span></span></div>
+
+    <div id="round"></div>
+    <div id="powerups"></div>
+
+    <div id="pointsBox">
+      <div id="pointPops"></div>
+      <div id="points">500</div>
+      <div id="perks"></div>
+      <div id="score">Coins: 0 / 0</div>
+    </div>
+
+    <div id="ammoBox">
+      <div id="weaponName">P-11 Sidearm</div>
+      <div id="ammo"><span id="mag">8</span><span class="sep">/</span><span id="reserve">80</span></div>
+      <div id="reloadHint"></div>
+      <div id="healthBar"><span></span></div>
+    </div>
+
+    <div id="prompt"></div>
+    <div id="banner"><div class="big"></div><div class="sub"></div></div>
+    <div id="announce"></div>
+
+    <div id="fps" style="display:none">-- FPS</div>
+    <div id="hint">WASD move &nbsp;·&nbsp; Click shoot &nbsp;·&nbsp; Right-click aim &nbsp;·&nbsp; R reload &nbsp;·&nbsp; E buy &nbsp;·&nbsp; Esc pause</div>
+    <div id="controller-status">Controller: Not connected</div>
+    <canvas id="minimap" width="180" height="180"></canvas>
+  </div>
+
+  <div id="touchControls" hidden>
+    <div id="touchLook" aria-hidden="true"></div>
+    <div id="touchMove" aria-hidden="true"><span></span></div>
+    <div class="touch-top">
+      <button type="button" data-touch="chat">Chat</button>
+      <button type="button" data-touch="pause">Menu</button>
+    </div>
+    <div class="touch-left">
+      <button type="button" data-touch="sprint">Sprint</button>
+      <button type="button" data-touch="jump">Jump</button>
+    </div>
+    <div class="touch-actions">
+      <button type="button" data-touch="use">Use</button>
+      <button type="button" data-touch="switch">Swap</button>
+      <button type="button" data-touch="melee">Melee</button>
+      <button type="button" data-touch="reload">Reload</button>
+      <button type="button" data-touch="aim">Aim</button>
+      <button type="button" data-touch="fire">Fire</button>
+    </div>
+  </div>
+
+  <div id="loading">
+    <div class="loading-title">Nightfall Island</div>
+    <div class="loading-text" id="loadingText">Raising the dead…</div>
+    <div class="loading-bar"><span></span></div>
+  </div>
+
+  <div id="menu" class="menu">
+    <div class="menu-card" id="menuMain">
+      <div class="menu-title">Nightfall Island</div>
+      <div class="menu-sub">Hold out against endless rounds of the undead.<br>Earn points, buy guns, perks and gamble on the Fortune Crate.</div>
+      <div id="updateBox" class="update" hidden>
+        <b id="updateText"></b>
+        <small id="updateNotes"></small>
+        <button id="btnUpdate" class="btn primary" type="button">Update now</button>
+        <small id="updateMsg" role="status"></small>
+      </div>
+      <form id="joinBox" class="join" hidden>
+        <div id="joinTitle" class="join-title"></div>
+        <input id="joinName" type="text" maxlength="16" placeholder="Your name" aria-label="Your name" enterkeyhint="go" autocomplete="off" spellcheck="false">
+        <input id="joinCode" type="text" maxlength="20" placeholder="Join code" autocomplete="off" spellcheck="false">
+        <button id="btnJoin" class="btn primary" type="submit">Join world</button>
+        <div id="joinMsg" class="lock-msg" role="status"></div>
+      </form>
+      <button id="btnPlay" class="btn primary">Play</button>
+      <section id="stageBox" class="stage" hidden>
+        <b>Waiting room</b>
+        <ul id="stagePlayers" aria-label="Players"></ul>
+        <small id="stageStatus" role="status"></small>
+      </section>
+      <div id="inviteBox" class="invite" hidden>
+        <b id="inviteHeading">Invite friends on your network</b>
+        <div id="inviteDetails">
+          <select id="inviteNetwork" aria-label="Host network address"></select>
+          <input id="inviteLink" aria-label="Invite link" type="text" readonly spellcheck="false">
+          <div id="inviteCodeRow">Join code <strong id="inviteCode"></strong></div>
+          <button id="btnCopy" class="btn small" type="button">Copy invite link</button>
+        </div>
+        <small id="inviteStatus" role="status"></small>
+      </div>
+      <button id="btnLeave" class="btn" hidden>Leave world</button>
+      <button id="btnMulti" class="btn">Multiplayer</button>
+      <button id="btnInstall" class="btn" type="button" hidden>Install game</button>
+      <small id="installHelp" role="status" hidden></small>
+      <button id="btnRestart" class="btn" hidden>Restart run</button>
+      <button id="btnDaily" class="btn">Daily challenge</button>
+      <div id="dailyInfo" class="daily-info"></div>
+      <button id="btnLoadout" class="btn">Loadout</button>
+      <button id="btnSettings" class="btn">Settings</button>
+      <button id="btnControls" class="btn">Controls</button>
+      <div id="lockMsg" class="lock-msg" role="status"></div>
+      <div id="versionLine" class="version"></div>
+    </div>
+
+    <div class="menu-card gameover-card" id="menuGameOver" hidden>
+      <div class="go-title">YOU DIED</div>
+      <div class="go-rounds" id="goRounds">You survived 0 rounds</div>
+      <div class="go-stats" id="goStats"></div>
+      <div class="go-best" id="goBest"></div>
+      <div class="go-unlock" id="goUnlock"></div>
+      <button id="btnAgain" class="btn primary">Play again</button>
+      <button id="btnMain" class="btn">Main menu</button>
+      <button id="btnGoSettings" class="btn">Settings</button>
+    </div>
+
+    <div class="menu-card multi-card" id="menuMulti" hidden>
+      <div class="menu-head">
+        <div class="menu-heading">Multiplayer</div>
+        <button id="btnBack4" class="btn small" type="button">Back</button>
+      </div>
+      <input id="multiName" class="field" type="text" maxlength="16" placeholder="Your name" autocomplete="off" spellcheck="false">
+      <form id="codeForm" class="multi-section">
+        <b>Join a friend</b>
+        <input id="codeInput" class="field" type="text" maxlength="20" placeholder="XXXXX-XXXXX-XXXXX" autocomplete="off" spellcheck="false">
+        <button class="btn primary" type="submit">Join with code</button>
+      </form>
+      <form id="hostForm" class="multi-section">
+        <b>Host your own world</b>
+        <select id="hostWorld" class="field" aria-label="World"></select>
+        <input id="hostNew" class="field" type="text" maxlength="32" placeholder="Name your new world" autocomplete="off" spellcheck="false">
+        <button id="btnHost" class="btn" type="submit">Host game</button>
+        <small id="hostHelp"></small>
+      </form>
+      <div id="multiMsg" class="lock-msg" role="status"></div>
+    </div>
+
+    <div class="menu-card loadout-card" id="menuLoadout" hidden>
+      <div class="menu-head">
+        <div class="menu-heading">Loadout</div>
+        <button id="btnBack3" class="btn small">Back</button>
+      </div>
+      <div class="loadouts" id="loadoutList"></div>
+      <div class="records" id="recordsLine"></div>
+    </div>
+
+    <div class="menu-card settings-card" id="menuSettings" hidden>
+      <div class="menu-head">
+        <div class="menu-heading">Settings</div>
+        <button id="btnBack" class="btn small">Back</button>
+      </div>
+      <div class="tabs" id="settingsTabs" role="tablist"></div>
+      <div class="settings-body" id="settingsBody"></div>
+      <div class="menu-foot">
+        <button id="btnReset" class="btn small ghost">Reset to defaults</button>
+        <span class="foot-note">Changes apply instantly and are saved.</span>
+      </div>
+    </div>
+
+    <div class="menu-card" id="menuControls" hidden>
+      <div class="menu-head">
+        <div class="menu-heading">Controls</div>
+        <button id="btnBack2" class="btn small">Back</button>
+      </div>
+      <table class="keys">
+        <tr><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></td><td>Move</td></tr>
+        <tr><td><kbd>Shift</kbd></td><td>Sprint</td></tr>
+        <tr><td><kbd>Space</kbd></td><td>Jump / swim up</td></tr>
+        <tr><td><kbd>Left click</kbd></td><td>Shoot (hold for automatic weapons)</td></tr>
+        <tr><td><kbd>Right click</kbd></td><td>Aim down sights</td></tr>
+        <tr><td><kbd>R</kbd></td><td>Reload</td></tr>
+        <tr><td><kbd>1</kbd> <kbd>2</kbd> / wheel</td><td>Switch weapon</td></tr>
+        <tr><td><kbd>V</kbd></td><td>Melee</td></tr>
+        <tr><td><kbd>E</kbd></td><td>Buy / open gate / take weapon</td></tr>
+        <tr><td>Hold <kbd>E</kbd></td><td>Rebuild a broken window</td></tr>
+        <tr><td><kbd>T</kbd> / <kbd>Enter</kbd></td><td>Chat (multiplayer)</td></tr>
+        <tr><td><kbd>Esc</kbd></td><td>Pause</td></tr>
+      </table>
+      <div class="tips">
+        <b>How it works:</b> every hit earns 10 points, kills 60, headshot kills 100, melee kills 130.
+        Spend them at the wall crates (guns and ammo), the glowing perk shrines, or the
+        <span style="color:#8fe3ff">Fortune Crate</span> (random weapon, marked by a light beam).
+        The Forge in the Chapel Ruins upgrades the gun in your hands. Zombies sometimes drop power-ups. Rebuild windows to slow the dead down; open gates to reach new compounds, where coins (250 points) are hidden.
+      </div>
+    </div>
+  </div>
+  <script type="module" src="js/launch.js"></script>
+</body>
+</html>

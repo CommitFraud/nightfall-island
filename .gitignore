@@ -1,0 +1,8 @@
+/worlds/
+/backup/
+/release/
+/NightfallIsland.zip
+__pycache__/
+.claude/
+.env
+.env.*

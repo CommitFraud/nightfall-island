@@ -1,0 +1,8 @@
+services:
+  - type: web
+    name: nightfall-island
+    runtime: python
+    plan: free
+    buildCommand: python -m py_compile server.py updater.py
+    startCommand: python -u server.py --online
+    healthCheckPath: /api/launcher

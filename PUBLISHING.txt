@@ -1,0 +1,60 @@
+PUBLISHING UPDATES (for you, the game's maker - players don't need this)
+
+INTERNET MULTIPLAYER
+  1. Keep the game files in the nightfall-island GitHub repository. The
+     release ZIP contains the deployable files and excludes local saves.
+  2. In Render, create a Blueprint from the repository. The included
+     render.yaml sets up one free Python web service with HTTPS and
+     WebSocket support.
+  3. Share the Render HTTPS URL with players. They can select Install game
+     to add the game to their phone or PC, or play directly in the browser.
+     Open Multiplayer and choose Host game. Share the room link or the
+     seven-character code.
+
+  GitHub stores the game's source files. Render serves the game and runs
+  the Python WebSocket server. GitHub Pages serves static files and cannot
+  run the multiplayer server.
+
+  Rooms are temporary. They close after ten minutes with no players and
+  are lost if the service restarts. Render's free service can take about
+  a minute to wake after idling and is subject to usage limits.
+
+  Other HTTPS hosts can run "python -u server.py --online". Set
+  NIGHTFALL_PUBLIC_URL to the service's HTTPS origin and use PORT for the
+  listener. Run one instance to keep each room's players together.
+
+DESKTOP UPDATES
+
+The game checks for updates at an address you choose. Until you set one,
+no update prompt ever appears. A free way to do it is a public GitHub
+repository (a public repository means anyone can see the game's files):
+
+ONE TIME
+  1. Create a GitHub account (turn on two-factor authentication) and a public
+     repository, for example "nightfall-island".
+  2. Open update.json and set:
+     "manifest": "https://raw.githubusercontent.com/YOURNAME/nightfall-island/main/version.json"
+  3. Double-click make-release.bat, then upload BOTH files from the "release"
+     folder to the repository (Add file > Upload files > Commit).
+  4. Send your friends release\NightfallIsland.zip. They only need this once.
+
+EVERY UPDATE
+  1. Change the game.
+  2. Double-click make-release.bat. Give a HIGHER version number (1.0.0 ->
+     1.1.0) and one line about what changed.
+  3. Upload both files from "release" again, replacing the old ones.
+  Players see "Update available" the next time they start the game.
+  (GitHub can take a few minutes to show the new files.)
+
+KEEP THE ACCOUNT SAFE
+  Whoever can change those two files can put code on every player's
+  computer. Use a strong password and two-factor authentication, and never
+  give anyone else write access you don't fully trust.
+
+NOTES
+  - If an older desktop updater rejects new filenames, extract the current
+    release into the game folder once. Keep your existing update.json and
+    worlds folder.
+  - Updates never touch players' worlds, saves or update.json.
+  - start.bat is not replaced by updates; if it ever changes, send a new zip.
+  - The previous version is kept in a "backup" folder on each player's PC.

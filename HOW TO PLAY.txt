@@ -1,0 +1,59 @@
+NIGHTFALL ISLAND - HOW TO PLAY
+
+1. Unzip the folder (right-click > Extract All). Don't run it from inside the zip.
+2. Double-click start.bat. The game opens in your web browser.
+3. Keep the black window open while you play.
+
+PLAY ON YOUR OWN
+  Click "Play".
+
+HOST A GAME FOR FRIENDS   (needs Python, from python.org)
+  1. Click "Multiplayer", type your name.
+  2. Pick a world (or name a new one) and click "Host game".
+  3. If Windows asks about the firewall, allow it on PRIVATE networks.
+  4. Click "Copy invite link" and send it to your friends.
+  5. When everyone is in the waiting room and ready, click "Start game".
+  Your world is saved in the "worlds" folder on your computer.
+
+JOIN A FRIEND
+  Open the invite link in your browser, type your name, and click "Join world".
+  Click "Ready up" to load into the map and wait for the host.
+  If a messaging app opens the invite inside the app, use its browser option
+  or copy the link into your regular browser.
+  If you have a join code instead, start your own copy, click "Multiplayer",
+  type your name and the code, then click "Join with code".
+
+INTERNET PLAY
+  Open the game's HTTPS site and choose "Install game" to add it to your
+  device. On iPhone or iPad, use Share > Add to Home Screen when prompted.
+  You can also play in the browser.
+  On the game's online site, open Multiplayer and choose "Host game".
+  Share the short link, or send the seven-character code. Friends can
+  enter the code under Multiplayer > Join with code in the installed
+  game or on the same game site. Online hosting needs internet access.
+
+LAN PLAY
+  Links made by start.bat work on the same home Wi-Fi or router.
+For friends somewhere else, everyone can join the same private VPN such as
+Tailscale. The host selects the VPN address before copying the invite link.
+If a LAN invite won't open, check that start.bat is still running on the
+host, Windows Firewall allows Python on Private networks, and both computers
+are on the same network. Guest Wi-Fi can block connections between devices.
+
+TOUCHSCREEN
+  Move with the left stick. Drag the right side of the screen to look.
+  Use the on-screen buttons to sprint, jump, aim, fire, reload, swap
+  weapons and melee. Tap Use to interact or hold it to repair or revive.
+  Tap Menu to leave or change settings. Tap Chat to type a message.
+
+CO-OP
+  Everyone fights the same zombies; more players means more of them.
+  If you go down, a teammate can revive you (they hold E beside you).
+  If you bleed out you're back when the round ends. If everyone is down,
+  the world starts a new game. Press T to chat.
+
+UPDATES
+  If a new version is out, the main menu says so. Click "Update now".
+
+The game needs an internet connection the first time, to load its 3D library.
+Only run copies you got from someone you trust.
