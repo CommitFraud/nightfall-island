@@ -591,11 +591,17 @@ class Launcher:
             elif method == "POST" and path == "/api/host":
                 await self.host_request(reader, writer, headers)
             elif method == "POST" and path == "/api/update":
-                await self.update_request(reader, writer, headers)
+                if getattr(self.args, "startup_updates_only", False):
+                    respond(writer, 405, b"Updates are applied at app startup")
+                else:
+                    await self.update_request(reader, writer, headers)
             elif method not in ("GET", "HEAD"):
                 respond(writer, 405, b"Method not allowed")
             elif path == "/api/update":
-                status = await asyncio.get_running_loop().run_in_executor(None, updater.check, ROOT)
+                if getattr(self.args, "startup_updates_only", False):
+                    status = {"current": updater.current_version(ROOT), "available": False}
+                else:
+                    status = await asyncio.get_running_loop().run_in_executor(None, updater.check, ROOT)
                 respond(writer, 200, json.dumps(status).encode(), "application/json")
             elif path == "/api/launcher":
                 info = {"launcher": True, "worlds": list_worlds(self.args.worlds_dir),

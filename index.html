@@ -12,6 +12,7 @@
           (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
         document.documentElement.classList.add('mobile-download');
       }
+      if (/Android/i.test(navigator.userAgent)) document.documentElement.classList.add('android-download');
     } else if (!['localhost', '127.0.0.1'].includes(location.hostname)) {
       document.write('<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-192.png">');
     }
@@ -49,6 +50,7 @@
     .mobile-download #downloadPage .windows-download { display: none; }
     #downloadPage .mobile-note { display: none; }
     .mobile-download #downloadPage .mobile-note { display: block; }
+    #androidDownload[hidden], #downloadPage .mobile-note[hidden] { display: none; }
   </style>
   <link rel="stylesheet" href="css/style.css">
   <script type="importmap">
@@ -64,8 +66,20 @@
     <h1>Nightfall Island</h1>
     <a class="windows-download" href="NightfallIslandSetup.exe" download>Download Nightfall Island</a>
     <p class="windows-download">Windows · Open the installer once, then launch Nightfall Island.</p>
-    <p class="mobile-note">A mobile installer is unavailable.</p>
+    <a id="androidDownload" href="NightfallIsland.apk" download hidden>Download for Android</a>
+    <p class="mobile-note" id="mobileDownloadNote">A mobile installer is unavailable.</p>
   </main>
+  <script>
+    if (document.documentElement.classList.contains('android-download')) {
+      const androidDownload = document.getElementById('androidDownload');
+      fetch(androidDownload.href, { method: 'HEAD', cache: 'no-cache' }).then((response) => {
+        if (!response.ok) return;
+        androidDownload.hidden = false;
+        document.getElementById('mobileDownloadNote').textContent =
+          'Open the downloaded APK to install. Then launch Nightfall Island from your apps.';
+      }).catch(() => {});
+    }
+  </script>
   <section id="browserHandoff" class="menu" hidden>
     <div class="menu-card">
       <div class="menu-heading">Open Nightfall Island in your browser</div>

@@ -1,5 +1,25 @@
 PUBLISHING UPDATES (for you, the game's maker - players don't need this)
 
+ANDROID
+  Push the Android project and workflow to main. GitHub Actions builds
+  and verifies an APK automatically. Open Actions > Build Android app
+  and select the latest run. Download the Nightfall-Island-Android
+  artifact, extract it, and open NightfallIsland-test.apk on Android.
+  Use Run workflow in Actions to build again without another push.
+  For a public release, configure these GitHub repository secrets using
+  a release keystore kept outside the repo:
+    NIGHTFALL_KEYSTORE_BASE64, NIGHTFALL_STORE_PASSWORD,
+    NIGHTFALL_KEY_ALIAS, NIGHTFALL_KEY_PASSWORD
+  Keep the same release key for future APKs. Download the signed artifact
+  and publish NightfallIsland.apk in the root of the GitHub Pages branch.
+  The Android download button appears when the APK is available.
+
+  The app bundles the game and Python. A fresh app launch checks the
+  GitHub Pages feed, installs newer game files if available, and starts
+  the local server. No connection is required for solo play. Changes to
+  the Android shell require a new signed APK and Android's install prompt.
+  No iPhone or iPad app is included.
+
 INTERNET MULTIPLAYER
   1. Keep the game files in the nightfall-island GitHub repository. The
      release ZIP contains the deployable files and excludes local saves.

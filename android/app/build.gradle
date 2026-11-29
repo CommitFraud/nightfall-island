@@ -1,0 +1,57 @@
+plugins {
+    id 'com.android.application' version '8.8.2'
+    id 'com.chaquo.python' version '17.2.0'
+}
+
+def gameVersion = file('../../VERSION').text.trim()
+def buildNumber = gameVersion.tokenize('.').collect { it as int }
+def signingFile = System.getenv('NIGHTFALL_KEYSTORE')
+
+android {
+    namespace 'com.commitfraud.nightfallisland'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.commitfraud.nightfallisland'
+        minSdk 24
+        targetSdk 35
+        versionCode buildNumber[0] * 1000000 + buildNumber[1] * 1000 + buildNumber[2]
+        versionName gameVersion
+        ndk { abiFilters 'arm64-v8a', 'x86_64' }
+    }
+    signingConfigs {
+        if (signingFile) {
+            release {
+                storeFile file(signingFile)
+                storePassword System.getenv('NIGHTFALL_STORE_PASSWORD')
+                keyAlias System.getenv('NIGHTFALL_KEY_ALIAS')
+                keyPassword System.getenv('NIGHTFALL_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            applicationIdSuffix '.test'
+        }
+        release {
+            if (signingFile) signingConfig = signingConfigs.release
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    sourceSets.main.assets.srcDir layout.buildDirectory.dir('game-assets')
+}
+
+chaquopy {
+    defaultConfig {
+        version '3.13'
+        pyc { src false }
+    }
+}
+
+tasks.register('copyGame', Copy) {
+    from '../../NightfallIsland.zip'
+    into layout.buildDirectory.dir('game-assets')
+}
+tasks.named('preBuild').configure { dependsOn tasks.named('copyGame') }

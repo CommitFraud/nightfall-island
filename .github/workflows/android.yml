@@ -1,0 +1,65 @@
+name: Build Android app
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/android.yml'
+      - 'android/**'
+      - 'VERSION'
+      - 'index.html'
+      - 'js/**'
+      - 'css/**'
+      - 'server.py'
+      - 'updater.py'
+      - 'make_release.py'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Build the game bundle
+        run: python make_release.py "$(cat VERSION)" "Nightfall Island"
+      - name: Build the APK
+        env:
+          KEYSTORE_B64: ${{ secrets.NIGHTFALL_KEYSTORE_BASE64 }}
+          NIGHTFALL_STORE_PASSWORD: ${{ secrets.NIGHTFALL_STORE_PASSWORD }}
+          NIGHTFALL_KEY_ALIAS: ${{ secrets.NIGHTFALL_KEY_ALIAS }}
+          NIGHTFALL_KEY_PASSWORD: ${{ secrets.NIGHTFALL_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            umask 077
+            export NIGHTFALL_KEYSTORE="$RUNNER_TEMP/nightfall-release.keystore"
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$NIGHTFALL_KEYSTORE"
+            gradle -p android :app:assembleRelease
+            cp android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/NightfallIsland.apk"
+          else
+            gradle -p android :app:assembleDebug
+            cp android/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/NightfallIsland-test.apk"
+          fi
+      - name: Verify the APK signature
+        run: |
+          shopt -s nullglob
+          files=("$RUNNER_TEMP"/NightfallIsland*.apk)
+          [ "${#files[@]}" -eq 1 ]
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "${files[0]}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nightfall-Island-Android
+          path: ${{ runner.temp }}/NightfallIsland*.apk
+          if-no-files-found: error

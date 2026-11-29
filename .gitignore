@@ -3,3 +3,9 @@
 /worlds/
 __pycache__/
 .claude/
+/android/.gradle/
+/android/local.properties
+/android/app/build/
+/android/build/
+*.keystore
+*.jks
