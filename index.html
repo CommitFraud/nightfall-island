@@ -6,7 +6,18 @@
   <meta name="theme-color" content="#101412">
   <title>Nightfall Island — Zombie Survival</title>
   <script>
-    if (location.hostname.endsWith('.github.io')) document.documentElement.classList.add('download-page');
+    if (location.hostname.endsWith('.github.io')) {
+      if (!new URLSearchParams(location.search).has('play')) {
+        document.documentElement.classList.add('download-page');
+        if (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+            (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
+          document.documentElement.classList.add('mobile-download');
+        }
+      }
+      document.write('<link rel="manifest" href="./manifest.webmanifest"><link rel="apple-touch-icon" href="./icon-192.png">');
+    } else {
+      document.write('<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-192.png">');
+    }
   </script>
   <style>
     #downloadPage { display: none; }
@@ -36,16 +47,15 @@
     }
     #downloadPage a:hover { background: #f4c95e; }
     #downloadPage a:focus-visible { outline: 2px solid #fff; outline-offset: 4px; }
+    #downloadPage a + a { margin-top: 10px; background: #27322c; color: #eef1ea; }
     #downloadPage p { margin: 16px 0 0; color: #c3c9c5; }
+    .mobile-download #downloadPage .windows-download { display: none; }
   </style>
-  <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="apple-touch-icon" href="/icon-192.png">
   <link rel="stylesheet" href="css/style.css">
   <script type="importmap">
   {
     "imports": {
-      "three": "https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js",
-      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.1/examples/jsm/"
+      "three": "./js/three-module.js"
     }
   }
   </script>
@@ -53,8 +63,9 @@
 <body>
   <main id="downloadPage">
     <h1>Nightfall Island</h1>
-    <a href="NightfallIsland.zip" download>Download Nightfall Island</a>
-    <p>Windows · Extract the ZIP, then open <code>start.bat</code>.</p>
+    <a class="windows-download" href="NightfallIslandSetup.exe" download>Download Nightfall Island</a>
+    <a href="?play=1">Play or install in browser</a>
+    <p class="windows-download">Windows · Open the installer once, then launch Nightfall Island.</p>
   </main>
   <section id="browserHandoff" class="menu" hidden>
     <div class="menu-card">

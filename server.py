@@ -18,6 +18,7 @@ import re
 import secrets
 import socket
 import struct
+import subprocess
 import sys
 import tempfile
 import time
@@ -27,7 +28,6 @@ import updater
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 PROTOCOL = 3
-RESTART = 42
 DAY_LENGTH = 720.0            # seconds per day/night cycle, shared by everyone
 MAX_MESSAGE = 32 * 1024
 NAME_RE = re.compile(r"^[A-Za-z0-9 _\-]{1,16}$")
@@ -143,7 +143,7 @@ class World:
 
 def respond(writer, status, body, ctype="text/plain", head_only=False, cors=False):
     reason = {200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found",
-              405: "Method Not Allowed", 503: "Service Unavailable"}.get(status, "OK")
+              405: "Method Not Allowed", 409: "Conflict", 503: "Service Unavailable"}.get(status, "OK")
     extra = "Access-Control-Allow-Origin: *\r\n" if cors else ""
     writer.write((f"HTTP/1.1 {status} {reason}\r\nContent-Type: {ctype}\r\nContent-Length: {len(body)}\r\n"
                   f"{extra}Cache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\n"
@@ -625,6 +625,10 @@ class Launcher:
         if await self.read_post(reader, writer, headers) is None:
             return
         async with self.lock:
+            if self.host and self.host.players():
+                reply = {"error": "An online world is active. The update will install next time you open the game."}
+                respond(writer, 409, json.dumps(reply).encode(), "application/json")
+                return
             self.close_world()  # save and close any hosted world first
             try:
                 version = await asyncio.get_running_loop().run_in_executor(None, updater.apply, ROOT)
@@ -800,6 +804,7 @@ def main():
                         help="IPv4 interface (127.0.0.1 = testing on this computer only)")
     parser.add_argument("--worlds-dir", default=os.path.join(ROOT, "worlds"))
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--skip-startup-update", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--online", action="store_true", help="shared server for browser-hosted rooms")
     parser.add_argument("--public-url", default=os.environ.get("NIGHTFALL_PUBLIC_URL") or
                         os.environ.get("RENDER_EXTERNAL_URL"), help="external origin for online room links")
@@ -816,6 +821,16 @@ def main():
             pass
         return
 
+    def restart(*extra):
+        command = [sys.executable, os.path.abspath(__file__), *sys.argv[1:], *extra]
+        return subprocess.call(command)
+
+    if not args.skip_startup_update:
+        installed = updater.apply_on_start(ROOT)
+        if installed:
+            print(f"  Updated to {installed}. Opening Nightfall Island...", flush=True)
+            sys.exit(restart("--skip-startup-update"))
+
     async def start():
         launcher = Launcher(args)
         try:
@@ -826,7 +841,7 @@ def main():
 
     try:
         if asyncio.run(start()):
-            sys.exit(RESTART)  # start.bat runs us again with the new files
+            sys.exit(restart("--skip-startup-update", "--no-browser"))
     except KeyboardInterrupt:
         pass
 

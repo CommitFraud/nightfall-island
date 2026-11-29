@@ -1,9 +1,8 @@
 """Checks for and installs new versions of the game. Standard library only.
 
-update.json holds the address of a version.json published by whoever makes
-the game (see PUBLISHING.txt). Nothing is installed unless the player clicks
-"Update now", and only from that address, over HTTPS, with a matching
-checksum, into the game's own known files.
+update.json holds the address of the release manifest (see PUBLISHING.txt).
+The launcher checks it on startup and verifies the downloaded ZIP before
+installing it into the game's known files.
 """
 import hashlib
 import io
@@ -92,9 +91,20 @@ def check(root):
     return result
 
 
-def apply(root):
+def apply_on_start(root):
+    """Install a newer release if available, without preventing offline play."""
+    try:
+        release = read_manifest(root)
+        if release[1] and version_key(release[1]["version"]) > version_key(current_version(root)):
+            return apply(root, release)
+    except Exception as error:
+        print(f"  Update check skipped: {error}", flush=True)
+    return None
+
+
+def apply(root, release=None):
     """Download, verify and install the newest version. Returns its number."""
-    url, data = read_manifest(root)
+    url, data = release if release is not None else read_manifest(root)
     current = current_version(root)
     if not data or version_key(data["version"]) <= version_key(current):
         raise UpdateError("You already have the newest version.")

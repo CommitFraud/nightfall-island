@@ -25,26 +25,22 @@ INTERNET MULTIPLAYER
 
 DESKTOP UPDATES
 
-The game checks for updates at an address you choose. Until you set one,
-no update prompt ever appears. A free way to do it is a public GitHub
-repository (a public repository means anyone can see the game's files):
-
-ONE TIME
-  1. Create a GitHub account (turn on two-factor authentication) and a public
-     repository, for example "nightfall-island".
-  2. Open update.json and set:
-     "manifest": "https://raw.githubusercontent.com/YOURNAME/nightfall-island/main/version.json"
-  3. Double-click make-release.bat, then upload BOTH files from the "release"
-     folder to the repository (Add file > Upload files > Commit).
-  4. Send your friends release\NightfallIsland.zip. They only need this once.
+The desktop download checks the public version.json on GitHub Pages when
+start.bat or server.py starts with internet access. Install version 1.2.1
+or newer once to enable automatic updates.
 
 EVERY UPDATE
   1. Change the game.
-  2. Double-click make-release.bat. Give a HIGHER version number (1.0.0 ->
-     1.1.0) and one line about what changed.
-  3. Upload both files from "release" again, replacing the old ones.
-  Players see "Update available" the next time they start the game.
-  (GitHub can take a few minutes to show the new files.)
+  2. Double-click make-release.bat. Give a higher version number and one
+     line about what changed.
+  3. Commit NightfallIslandSetup.exe, NightfallIsland.zip, and version.json
+     in the root of the GitHub Pages publishing branch together. Include
+     index.html, js/, css/, manifest.webmanifest, service-worker.js and the
+     icons so phones can install and cache the browser game.
+     On 64-bit Windows, make-release.bat builds the installer as well.
+     The installer is unsigned and includes a verified Python runtime.
+  Players receive the update the next time they open the game online.
+  GitHub Pages can take a few minutes to publish the files.
 
 KEEP THE ACCOUNT SAFE
   Whoever can change those two files can put code on every player's

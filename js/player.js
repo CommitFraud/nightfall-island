@@ -1,0 +1,305 @@
+import * as THREE from 'three';
+import { WATER_LEVEL } from './world.js';
+
+const UP = new THREE.Vector3(0, 1, 0);
+const EYE = 1.7;           // camera height above the feet
+const WALK = 4.6;          // m/s
+const RUN = 7.6;
+const SPRINT_TIME = 4.5;   // seconds of sprint on a full stamina bar
+const STAMINA_REGEN = 3.2; // seconds to refill from empty
+const SWIM = 3.2;
+const GRAVITY = 26;
+const JUMP_IMPULSE = 8.5;
+const WORLD_LIMIT = 195;   // keep the player inside the terrain mesh
+const FLOAT_Y = WATER_LEVEL - 1.35; // feet height when swimming (head above water)
+
+export class Player {
+  constructor(camera, world, dom) {
+    this.camera = camera;
+    this.world = world;
+    this.pos = new THREE.Vector3(0, world.getHeight(0, 0), 0); // feet position
+    this.vel = new THREE.Vector3();
+    this.velY = 0;
+    this.grounded = true;
+    this.swimming = false;
+    this.bobPhase = 0;
+    this.stepDist = 0;
+    this.airTime = 0;
+    this.onStep = null;  // (surface, speedRatio) => void
+    this.onLand = null;  // () => void
+    this._dir = new THREE.Vector3();
+    this._right = new THREE.Vector3();
+    this.lanternTime = 0;
+
+    // Combat state (driven by the Game director / weapon system).
+    this.alive = true;
+    this.speedMult = 1;     // perks
+    this.moveScale = 1;     // e.g. slower while aiming
+    this.lookScale = 1;     // ADS sensitivity
+    this.shake = 0;         // camera shake when hit
+    this.recoilPitch = 0;   // sprung recoil offset added on top of the aim
+    this.recoilYaw = 0;
+    this.deathT = 0;        // 0..1 death camera fall
+    this.planarSpeed = 0;
+    this.running = false;
+    this.aiming = false;      // aiming (or trying to) cancels sprint
+    this.sprintBlock = 0;     // seconds sprint is suppressed (e.g. after firing)
+    this.stamina = 1;         // 0..1
+    this.staminaDelay = 0;
+    this.exhausted = false;   // emptied the bar: must recover a bit first
+    this.sprintMult = 1;      // perks: longer sprint
+    this.lanternEnabled = false; // replaced by the weapon flashlight
+
+    // Settings-driven options.
+    this.sensitivity = 1;
+    this.invertY = false;
+    this.headBob = true;
+    this.alwaysRun = false;
+
+    // --- mouse look (yaw/pitch, pointer-locked)
+    this.yaw = 0;
+    this.pitch = 0;
+    camera.rotation.order = 'YXZ';
+    this.swayX = 0;
+    this.swayY = 0;
+    dom.ownerDocument.addEventListener('mousemove', (e) => {
+      if (dom.ownerDocument.pointerLockElement !== dom) return;
+      // Some browsers emit a huge spike right after locking; ignore it.
+      this.look(Math.max(-250, Math.min(250, e.movementX)), Math.max(-250, Math.min(250, e.movementY)));
+    });
+
+    this.buildLantern(camera);
+  }
+
+  look(dx, dy) {
+    if (!this.alive) return;
+    const k = 0.0022 * this.sensitivity * this.lookScale;
+    this.yaw -= dx * k;
+    this.pitch -= dy * k * (this.invertY ? -1 : 1);
+    this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch));
+    this.swayX += dx * 0.00025;
+    this.swayY += dy * 0.00025;
+  }
+
+  buildLantern(camera) {
+    const g = new THREE.Group();
+    // Unlit materials: the lantern's own point light sits a few centimetres
+    // away and would blow lit materials out to pure white.
+    const metal = new THREE.MeshBasicMaterial({ color: 0x1e1a16 });
+    const brass = new THREE.MeshBasicMaterial({ color: 0x6e4f22 });
+    this.glassMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(1.0, 0.62, 0.25), transparent: true, opacity: 0.35, depthWrite: false
+    });
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.064, 0.022, 16), metal);
+    base.position.y = -0.065;
+    const glass = new THREE.Mesh(new THREE.CylinderGeometry(0.047, 0.047, 0.11, 16, 1, true), this.glassMat);
+    const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.056, 0.014, 16), brass);
+    ring.position.y = 0.06;
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(0.062, 0.05, 16), metal);
+    cap.position.y = 0.09;
+    const chimney = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.018, 0.03, 10), metal);
+    chimney.position.y = 0.125;
+    const handle = new THREE.Mesh(new THREE.TorusGeometry(0.04, 0.004, 6, 20, Math.PI), brass);
+    handle.position.y = 0.13;
+    g.add(base, glass, ring, cap, chimney, handle);
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.12, 0.007), metal);
+      bar.position.set(Math.cos(a) * 0.05, 0, Math.sin(a) * 0.05);
+      g.add(bar);
+    }
+    // Flame: bright core (blooms) + wick.
+    this.flame = new THREE.Mesh(
+      new THREE.SphereGeometry(0.018, 10, 8),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(3.0, 1.7, 0.6) })
+    );
+    this.flame.scale.set(1, 1.8, 1);
+    this.flame.position.y = -0.01;
+    g.add(this.flame);
+
+    this.lanternRest = new THREE.Vector3(0.28, -0.26, -0.7);
+    g.position.copy(this.lanternRest);
+    g.rotation.y = -0.35;
+    this.lanternGroup = g;
+    this.lanternBody = g; // back-compat name
+
+    this.lanternLight = new THREE.PointLight(0xffa458, 0, 22, 1.8);
+    this.lanternLight.position.set(0.3, -0.28, -0.72);
+
+    // Fake volumetric beam: open additive cone, apex at the lantern.
+    const beamGeo = new THREE.ConeGeometry(0.85, 4.5, 20, 1, true);
+    beamGeo.translate(0, -2.25, 0);
+    beamGeo.rotateX(Math.PI / 2);
+    // Soft beam: fades toward its silhouette edges and along its length.
+    this.lanternBeam = new THREE.Mesh(
+      beamGeo,
+      new THREE.ShaderMaterial({
+        uniforms: { uOpacity: { value: 0 }, uColor: { value: new THREE.Color(0xffb066) } },
+        vertexShader: `
+          varying vec2 vUv; varying vec3 vN; varying vec3 vV;
+          void main() {
+            vUv = uv;
+            vec4 mv = modelViewMatrix * vec4(position, 1.0);
+            vN = normalize(normalMatrix * normal);
+            vV = normalize(-mv.xyz);
+            gl_Position = projectionMatrix * mv;
+          }`,
+        fragmentShader: `
+          uniform float uOpacity; uniform vec3 uColor;
+          varying vec2 vUv; varying vec3 vN; varying vec3 vV;
+          void main() {
+            // Clamp: with MSAA, varyings can extrapolate slightly outside the
+            // triangle, and pow() of a negative number is NaN (which bloom
+            // then smears into a black square).
+            vec3 n = vN / max(length(vN), 1e-4);
+            float edge = pow(clamp(abs(dot(n, normalize(vV))), 0.0, 1.0), 2.0);
+            float a = uOpacity * edge * pow(clamp(vUv.y, 0.0, 1.0), 1.6);
+            gl_FragColor = vec4(uColor * a, 1.0);
+          }`,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide
+      })
+    );
+    this.lanternBeam.position.copy(this.lanternLight.position);
+    camera.add(g, this.lanternLight, this.lanternBeam);
+  }
+
+  setRotation(yaw, pitch) {
+    this.yaw = yaw;
+    this.pitch = pitch;
+  }
+
+  update(dt, keys, day = 1, touch = null) {
+    const cam = this.camera;
+    if (!this.alive) keys = new Set();
+    this.shake = Math.max(0, this.shake - dt * 1.5);
+    const sh = this.shake * this.shake * 0.12;
+    // Aim + the weapon's sprung recoil offset (set by the weapon system).
+    cam.rotation.set(
+      this.pitch + this.recoilPitch + (Math.random() - 0.5) * sh + this.deathT * 0.5,
+      this.yaw + this.recoilYaw + (Math.random() - 0.5) * sh,
+      this.deathT * 1.2
+    );
+
+    cam.getWorldDirection(this._dir);
+    this._dir.y = 0;
+    if (this._dir.lengthSq() > 1e-6) this._dir.normalize();
+    this._right.crossVectors(this._dir, UP);
+
+    const f = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) - (touch?.y || 0);
+    const s = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) + (touch?.x || 0);
+    const shift = keys.has('ShiftLeft') || keys.has('ShiftRight');
+    // Sprint: forward only, not while aiming, limited by stamina.
+    this.sprintBlock = Math.max(0, this.sprintBlock - dt);
+    const wantsRun = (this.alwaysRun ? !shift : shift || touch?.held.has('sprint')) && f > 0;
+    const running = wantsRun && !this.aiming && this.sprintBlock <= 0 && !this.exhausted && !this.swimming;
+    this.running = running;
+    if (running && this.planarSpeed > 1) {
+      this.stamina = Math.max(0, this.stamina - dt / (SPRINT_TIME * this.sprintMult));
+      this.staminaDelay = 0.7;
+      if (this.stamina <= 0) this.exhausted = true;
+    } else {
+      this.staminaDelay -= dt;
+      if (this.staminaDelay <= 0) this.stamina = Math.min(1, this.stamina + dt / STAMINA_REGEN);
+      if (this.exhausted && this.stamina > 0.35) this.exhausted = false;
+    }
+    let speed = (running ? RUN : WALK) * this.speedMult * this.moveScale;
+    if (this.swimming) speed = SWIM;
+
+    let tx = (this._dir.x * f + this._right.x * s) * speed;
+    let tz = (this._dir.z * f + this._right.z * s) * speed;
+    const len = Math.hypot(tx, tz);
+    if (len > speed) {
+      tx = (tx / len) * speed;
+      tz = (tz / len) * speed;
+    }
+
+    const k = 1 - Math.exp(-(this.swimming ? 4 : 12) * dt);
+    this.vel.x += (tx - this.vel.x) * k;
+    this.vel.z += (tz - this.vel.z) * k;
+
+    this.pos.x += this.vel.x * dt;
+    this.pos.z += this.vel.z * dt;
+    this.pos.x = Math.min(WORLD_LIMIT, Math.max(-WORLD_LIMIT, this.pos.x));
+    this.pos.z = Math.min(WORLD_LIMIT, Math.max(-WORLD_LIMIT, this.pos.z));
+
+    // Push out of trunks and boulders.
+    for (const t of this.world.colliders) {
+      const dx = this.pos.x - t.x;
+      const dz = this.pos.z - t.z;
+      const min = t.r + 0.4;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < min * min && d2 > 1e-6) {
+        const d = Math.sqrt(d2);
+        this.pos.x = t.x + (dx / d) * min;
+        this.pos.z = t.z + (dz / d) * min;
+      }
+    }
+    // Compound walls, windows and closed gates.
+    this.world.pushOutWalls?.(this.pos, 0.4);
+
+    // Walk on the heightmap; float in deep water.
+    const terrainY = this.world.getHeight(this.pos.x, this.pos.z);
+    const groundY = Math.max(terrainY, FLOAT_Y);
+    this.swimming = terrainY < FLOAT_Y;
+    if ((keys.has('Space') || touch?.jumpQueued || touch?.held.has('jump')) && this.grounded) this.velY = this.swimming ? 4 : JUMP_IMPULSE;
+    this.velY -= GRAVITY * dt;
+    this.pos.y += this.velY * dt;
+    if (this.pos.y <= groundY) {
+      if (!this.grounded && this.airTime > 0.12 && this.onLand) this.onLand(this.swimming);
+      this.pos.y = groundY;
+      this.velY = 0;
+      this.grounded = true;
+      this.airTime = 0;
+    } else {
+      this.grounded = false;
+      this.airTime += dt;
+    }
+
+    const planar = Math.hypot(this.vel.x, this.vel.z);
+    this.planarSpeed = planar;
+    if (this.grounded && planar > 0.5) {
+      this.stepDist += planar * dt;
+      const stride = this.swimming ? 2.4 : planar > WALK + 1 ? 3.0 : 2.1;
+      while (this.stepDist > stride) {
+        this.stepDist -= stride;
+        if (this.onStep) {
+          this.onStep(this.swimming ? 'water' : this.world.surfaceAt(this.pos.x, this.pos.z), Math.min(1, planar / RUN));
+        }
+      }
+    }
+
+    if (this.grounded && planar > 0.5) this.bobPhase += planar * dt * 1.9;
+    const bobAmt = this.headBob ? 1 : 0;
+    const bob = this.grounded ? Math.sin(this.bobPhase) * 0.05 * Math.min(1, planar / WALK) * bobAmt : 0;
+    const swimBob = this.swimming ? Math.sin(this.lanternTime * 1.6) * 0.06 : 0;
+    cam.position.set(this.pos.x, this.pos.y + EYE * (1 - this.deathT * 0.8) + bob + swimBob, this.pos.z);
+
+    // --- lantern: raised into view as night falls, sways with movement
+    const night = 1 - day;
+    const lanternOn = this.lanternEnabled && night > 0.02;
+    this.lanternTime += dt;
+    const flicker = 1 + Math.sin(this.lanternTime * 11.3) * 0.12 + Math.sin(this.lanternTime * 29.7 + 1.7) * 0.07;
+    this.lanternLight.intensity = lanternOn ? night * 7 * flicker : 0;
+    this.lanternGroup.visible = lanternOn;
+    this.lanternBeam.visible = lanternOn;
+    this.swayX *= Math.exp(-6 * dt);
+    this.swayY *= Math.exp(-6 * dt);
+    const raise = Math.min(1, night * 1.6);
+    const lg = this.lanternGroup;
+    lg.position.set(
+      this.lanternRest.x + this.swayX * 0.6 + Math.cos(this.bobPhase * 0.5) * 0.008 * bobAmt,
+      this.lanternRest.y - (1 - raise) * 0.4 + Math.abs(Math.sin(this.bobPhase * 0.5)) * 0.012 * bobAmt + this.swayY * 0.4,
+      this.lanternRest.z
+    );
+    lg.rotation.z = -this.swayX * 2.5 + Math.sin(this.bobPhase * 0.5) * 0.04 * bobAmt;
+    lg.rotation.x = this.swayY * 2;
+    this.flame.scale.set(flicker, 1.8 * flicker, flicker);
+    this.glassMat.opacity = 0.25 + 0.2 * night * flicker;
+    this.lanternLight.position.set(lg.position.x, lg.position.y + 0.02, lg.position.z);
+    this.lanternBeam.position.copy(this.lanternLight.position);
+    this.lanternBeam.material.uniforms.uOpacity.value = night * 0.12 * flicker;
+  }
+}

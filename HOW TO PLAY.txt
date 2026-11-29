@@ -1,8 +1,14 @@
 NIGHTFALL ISLAND - HOW TO PLAY
 
-1. Unzip the folder (right-click > Extract All). Don't run it from inside the zip.
-2. Double-click start.bat. The game opens in your web browser.
-3. Keep the black window open while you play.
+WINDOWS
+  Download NightfallIslandSetup.exe and open it once. After setup, launch
+  Nightfall Island from the desktop or Start menu. Setup includes Python.
+  The game opens in your browser. Keep the launcher window open while playing.
+
+MOBILE
+  On the download page, tap "Play or install in browser", then "Install game".
+  On iPhone or iPad, open Share and choose Add to Home Screen. Open the game
+  online once so it can store the game files for offline single-player.
 
 PLAY ON YOUR OWN
   Click "Play".
@@ -53,7 +59,9 @@ CO-OP
   the world starts a new game. Press T to chat.
 
 UPDATES
-  If a new version is out, the main menu says so. Click "Update now".
+  The Windows launcher checks GitHub for updates when you open it. The
+  mobile browser app automatically checks for updates and applies them
+  between sessions. Single-player works offline, and online multiplayer
+  requires a connection. Updates keep your saved worlds.
 
-The game needs an internet connection the first time, to load its 3D library.
 Only run copies you got from someone you trust.

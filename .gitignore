@@ -1,8 +1,5 @@
-/worlds/
+/release/python-*-embed-amd64.zip
 /backup/
-/release/
-/NightfallIsland.zip
+/worlds/
 __pycache__/
 .claude/
-.env
-.env.*

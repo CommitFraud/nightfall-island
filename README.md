@@ -1,9 +1,14 @@
 # Nightfall Island — Three.js Zombie Survival
 
 A first-person, round-based zombie survival shooter on a procedural island,
-built with Three.js (loaded from a CDN via an import map). No build step, no
+built with a bundled copy of Three.js. No build step, no
 npm install, and no image, model or sound files: everything is generated in
 code at startup.
+
+On Windows, open `NightfallIslandSetup.exe` once and use the Nightfall
+Island desktop or Start menu shortcut. On mobile, open the site and use
+**Install game**. After the browser has downloaded its files, solo play
+works offline. Internet multiplayer uses the hosted game server.
 
 ## The game
 
@@ -210,10 +215,11 @@ Mobile players can open the host's invite directly in a browser with WebGL 2.
 
 ## Updates
 
-`updater.py` checks the address in `update.json` at each start and the
-menu offers **Update now** (checksum-verified; worlds and saves are kept;
-previous files go to `backup/`). It is off until you set an address: see
-`PUBLISHING.txt`. Build releases with `make-release.bat`.
+`updater.py` checks the GitHub Pages release feed at startup. It verifies
+the package checksum, installs a newer release, and opens the updated game.
+The launcher menu also checks when the browser reconnects.
+Saved worlds stay in place and previous game files go to `backup/`.
+Build and publish releases as described in `PUBLISHING.txt`.
 - Settings are stored per web address, so multiplayer has its own copy.
 
 ## Tweak it

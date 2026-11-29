@@ -1,0 +1,749 @@
+import * as THREE from 'three';
+import { EffectComposer } from './three-EffectComposer.js';
+import { RenderPass } from './three-RenderPass.js';
+import { SSAOPass } from './three-SSAOPass.js';
+import { UnrealBloomPass } from './three-UnrealBloomPass.js';
+import { OutputPass } from './three-OutputPass.js';
+import { World } from './world.js';
+import { Player } from './player.js';
+import { HUD } from './hud.js';
+import { Settings } from './settings.js';
+import { AudioEngine } from './audio.js';
+import { createGodRaysPass } from './godrays.js';
+import { Effects } from './effects.js';
+import { WeaponSystem, WEAPONS } from './weapons.js';
+import { ZombieManager } from './zombies.js';
+import { Game } from './game.js';
+import { Profile, LOADOUTS, dailyInfo } from './progression.js';
+import { installHeightFog, createGradePass } from './post.js';
+import { Multiplayer } from './multiplayer.js';
+import { Lobby } from './lobby.js';
+import { ControllerHandler } from './controller_support.js';
+import { TouchControls } from './touch.js';
+
+installHeightFog(); // must run before any material compiles
+
+const $ = (id) => document.getElementById(id);
+let touchMode = matchMedia('(pointer: coarse)').matches;
+// Yield so the loading screen can paint. Falls back to a timer because
+// background/hidden tabs don't fire animation frames at all.
+const nextFrame = () => new Promise((r) => {
+  requestAnimationFrame(() => setTimeout(r, 0));
+  setTimeout(r, 120);
+});
+
+// --- renderer / scene / camera -------------------------------------------
+// MSAA happens in the composer's render targets (see setAA), not the canvas.
+const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.05, 1200);
+scene.add(camera); // camera children (viewmodel, flashlight) must be in the scene
+
+// Let the loading screen paint before the (synchronous) world generation.
+await nextFrame();
+await nextFrame();
+
+// --- game objects ---------------------------------------------------------
+const world = new World(20261127); // change the seed for a different world
+world.build(scene, renderer);
+
+const player = new Player(camera, world, renderer.domElement);
+player.setRotation(-0.6, 0.02);
+
+const hud = new HUD({
+  scoreEl: $('score'),
+  hintEl: $('hint'),
+  minimapCanvas: $('minimap'),
+  crosshairEl: $('crosshair'),
+  fpsEl: $('fps')
+});
+hud.bakeMap(world);
+hud.setScore(world.collected, world.coinTotal);
+
+const audio = new AudioEngine(); // starts on the first click (browser gesture rule)
+player.onStep = (surface, ratio) => audio.footstep(surface, ratio);
+player.onLand = (inWater) => audio.land(inWater);
+
+const effects = new Effects(scene, camera);
+// First-person viewmodel: separate scene + camera, composited over the world.
+const vmScene = new THREE.Scene();
+const vmCamera = new THREE.PerspectiveCamera(64, window.innerWidth / window.innerHeight, 0.01, 5);
+const weapons = new WeaponSystem({ camera, world, player, effects, audio, vmScene, vmCamera });
+const zombies = new ZombieManager(scene, world, world.tex);
+const game = new Game({ scene, camera, world, player, weapons, zombies, effects, audio, hud, tex: world.tex });
+const profile = new Profile();
+game.profile = profile;
+const net = new Multiplayer({ scene, world, player, weapons, effects, audio, hud, game });
+game.onGateOpened = (i) => net.gateOpened(i);
+
+// Initialize controller support
+const controllerHandler = new ControllerHandler();
+
+// --- post-processing: SSAO + bloom + god rays ------------------------------
+const composer = new EffectComposer(
+  renderer,
+  new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 })
+);
+composer.addPass(new RenderPass(scene, camera));
+const ssaoPass = new SSAOPass(scene, camera, window.innerWidth, window.innerHeight);
+ssaoPass.kernelRadius = 8;
+ssaoPass.minDistance = 0.005;
+ssaoPass.maxDistance = 0.03;
+composer.addPass(ssaoPass);
+// Camera-mounted parts, effects and the sky don't belong in the AO pass.
+{
+  const hide = [player.lanternGroup, player.lanternBeam, world.skyDome, world.cloudPlane, world.stars, effects.group];
+  const ssaoRender = ssaoPass.render.bind(ssaoPass);
+  ssaoPass.render = (...args) => {
+    const states = hide.map((p) => p.visible);
+    for (const p of hide) p.visible = false;
+    const result = ssaoRender(...args);
+    hide.forEach((p, i) => { p.visible = states[i]; });
+    return result;
+  };
+}
+// Viewmodel drawn on top of the (ambient-occluded) world with fresh depth.
+const vmPass = new RenderPass(vmScene, vmCamera);
+vmPass.clear = false;
+vmPass.clearDepth = true;
+composer.addPass(vmPass);
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.5, 0.45, 0.92);
+composer.addPass(bloomPass);
+const godRaysPass = createGodRaysPass();
+composer.addPass(godRaysPass);
+composer.addPass(new OutputPass());
+const gradePass = createGradePass(); // runs last, in display space
+composer.addPass(gradePass);
+
+let renderScale = 1;
+function applyResolution() {
+  // Capped at 2x: beyond that the cost explodes for little visible gain.
+  const pr = Math.min(window.devicePixelRatio * renderScale, touchMode ? 1.25 : 2);
+  renderer.setPixelRatio(pr);
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  composer.setPixelRatio(pr);
+  composer.setSize(window.innerWidth, window.innerHeight);
+}
+function setAA(samples) {
+  const max = renderer.capabilities.maxSamples || 4;
+  const s = Math.min(samples, max);
+  for (const rt of [composer.renderTarget1, composer.renderTarget2]) {
+    if (rt.samples === s) continue;
+    rt.samples = s;
+    rt.dispose(); // recreated with the new sample count on next use
+  }
+}
+applyResolution();
+
+// --- settings -------------------------------------------------------------
+let godRaysOn = true;
+let adsSensitivity = 0.75;
+const toneMaps = {
+  aces: THREE.ACESFilmicToneMapping,
+  agx: THREE.AgXToneMapping ?? THREE.ACESFilmicToneMapping,
+  none: THREE.NoToneMapping
+};
+const detailMats = [world.trunkMat, world.leafMat, world.pineMat, world.bushMat, world.rockMat];
+const detailScales = detailMats.map((m) => m.normalScale.clone());
+
+const settings = new Settings({
+  defaultPreset: touchMode ? 'low' : 'high',
+  tabsEl: $('settingsTabs'),
+  bodyEl: $('settingsBody'),
+  readLive: (key) => (key === 'timeOfDay' ? ((world.timeOfDay * 24 + 6) % 24) : undefined),
+  onChange: (key, v) => {
+    switch (key) {
+      case 'difficulty': game.difficulty = v; break;
+      case 'adsSensitivity': adsSensitivity = v / 100; break;
+      case 'autoReload': weapons.autoReload = v; break;
+      case 'flashlight': weapons.flashlightMode = v; break;
+      case 'damageNumbers': game.damageNumbers = v; break;
+      case 'hitmarkers': hud.showHitmarkers = v; break;
+      case 'renderScale': renderScale = v / 100; applyResolution(); break;
+      case 'aa': setAA(v); break;
+      case 'shadows': world.setShadowQuality(v); break;
+      case 'ssao': ssaoPass.enabled = v; break;
+      case 'bloom': bloomPass.enabled = v; break;
+      case 'godrays': godRaysOn = v; break;
+      case 'clouds': world.setCloudQuality([0, 14, 28, 48][v]); break;
+      case 'grass': world.setGrass(v / 100, undefined); break;
+      case 'grassDist': world.setGrass(undefined, v); break;
+      case 'aniso': world.tex.setAnisotropy(v); break;
+      case 'detail':
+        world.terrainMat.userData.uniforms.uNormalStrength.value = v ? 1 : 0;
+        detailMats.forEach((m, i) => m.normalScale.copy(detailScales[i]).multiplyScalar(v ? 1 : 0));
+        break;
+      case 'fov': weapons.baseFov = v; break;
+      case 'brightness': renderer.toneMappingExposure = v / 100; break;
+      case 'cinematic': gradePass.uniforms.uStrength.value = v / 100; gradePass.enabled = v > 0; break;
+      case 'toneMapping': renderer.toneMapping = toneMaps[v]; break;
+      case 'fog': world.fogStrength = v / 100; break;
+      case 'minimapZoom': hud.zoom = v / 100; break;
+      case 'showMinimap': hud.setVisible('minimap', v); break;
+      case 'showScore': hud.setVisible('score', v); break;
+      case 'showCrosshair': hud.setVisible('crosshair', v); break;
+      case 'showFps': hud.setVisible('fps', v); break;
+      case 'sensitivity': player.sensitivity = v / 100; break;
+      case 'invertY': player.invertY = v; break;
+      case 'headBob': player.headBob = v; break;
+      case 'alwaysRun': player.alwaysRun = v; break;
+      case 'volMaster': audio.setVolume('master', v / 100); break;
+      case 'volAmbience': audio.setVolume('ambience', v / 100); break;
+      case 'volEffects': audio.setVolume('effects', v / 100); break;
+      case 'volMusic': audio.setVolume('music', v / 100); break;
+      case 'muted': audio.setVolume('muted', v); break;
+      case 'timeOfDay': world.timeOfDay = (((v - 6) / 24) % 1 + 1) % 1; break;
+      case 'dayLength': world.dayLength = v * 60; break;
+      case 'freezeTime': world.freezeTime = v; break;
+      case 'cloudCover': world.cloudUniforms.uCoverage.value = 0.78 - (v / 100) * 0.5; break;
+      case 'wind': world.shared.wind.value = v / 100; break;
+      default: break;
+    }
+  }
+});
+settings.applyAll();
+
+// --- progression menus -------------------------------------------------------
+function refreshMain() {
+  const running = started && game.state === 'playing';
+  $('btnPlay').textContent = running ? 'Resume' : 'Play';
+  $('btnRestart').hidden = !running;
+  $('btnDaily').hidden = running;
+  $('dailyInfo').hidden = running;
+  const d = dailyInfo();
+  const best = profile.data.daily.date === d.date ? `Best today: round ${profile.data.daily.round}` : 'Not played today';
+  $('dailyInfo').innerHTML = `Today: <b>${d.mod.name}</b> — ${d.mod.desc}<br>${best}`;
+  $('btnLoadout').textContent = `Loadout: ${LOADOUTS[profile.data.loadout].name}${running ? ' (next run)' : ''}`;
+}
+
+function renderLoadouts() {
+  const list = $('loadoutList');
+  list.textContent = '';
+  for (const [id, L] of Object.entries(LOADOUTS)) {
+    const open = profile.unlocked(id);
+    const b = document.createElement('button');
+    b.className = `loadout${profile.data.loadout === id ? ' selected' : ''}`;
+    b.disabled = !open;
+    const have = L.need ? Math.min(profile.value(L.stat), L.goal) : 0;
+    b.innerHTML = `<b>${L.name}</b><small>${L.desc}</small>${open ? '' : `<i>Locked: ${L.need} (${have}/${L.goal})</i>`}`;
+    b.addEventListener('click', () => { if (profile.select(id)) renderLoadouts(); });
+    list.appendChild(b);
+  }
+  const p = profile.data;
+  $('recordsLine').innerHTML = `Runs ${p.games} · Best round ${profile.value('bestRound')} · Most points ${p.bestPoints.toLocaleString()} · ` +
+    `Most kills ${p.bestKills}<br>Best accuracy ${p.bestAccuracy}% · Total kills ${profile.value('kills')} · Headshots ${profile.value('headshots')} · Boards rebuilt ${profile.value('boards')}`;
+}
+
+// --- multiplayer menu ----------------------------------------------------------
+const lobby = new Lobby(net, {
+  showPage: (name) => showPage(name),
+  openMenu: () => openMenu(),
+  isRunning: () => started && game.state === 'playing',
+  canInstallUpdate: () => paused && !started && !net.connected,
+  returnToLobby: () => returnToLobby(),
+  onSession: (session, previous) => {
+    if (previous && !session.started && session.host === net.id && previous.host !== net.id && !paused) returnToLobby();
+    refreshInput();
+  },
+  onEnter: () => { audio.start(); started = false; },
+  onLeft: () => {
+    game.reset();
+    game.mode = 'normal';
+    closeChat();
+    if (document.pointerLockElement) document.exitPointerLock();
+  }
+});
+window.addEventListener('pagehide', () => net.sendSave(true));
+
+const chatInput = $('chatInput');
+const chatForm = $('chatForm');
+function openChat() {
+  if (!net.connected) return;
+  chatForm.hidden = false;
+  chatInput.value = '';
+  keys.clear();
+  touch.clear();
+  weapons.trigger = false;
+  weapons.ads = false;
+  chatInput.focus();
+}
+function closeChat() {
+  chatForm.hidden = true;
+  chatInput.blur();
+}
+chatForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  net.chat(chatInput.value);
+  closeChat();
+});
+$('btnCloseChat').addEventListener('click', closeChat);
+chatForm.addEventListener('keydown', (e) => {
+  e.stopPropagation(); // typing must not move or shoot
+  if (e.key === 'Escape') closeChat();
+});
+
+// --- menu / pause ------------------------------------------------------------
+const menu = $('menu');
+const pages = {
+  main: $('menuMain'), settings: $('menuSettings'), controls: $('menuControls'), gameover: $('menuGameOver'),
+  loadout: $('menuLoadout'), multi: $('menuMulti')
+};
+let paused = true;
+let started = false;
+let backPage = 'main';
+
+function showPage(name) {
+  for (const [k, el] of Object.entries(pages)) el.hidden = k !== name;
+  menu.classList.toggle('settings-open', name === 'settings');
+  if (name === 'settings') settings.refreshLive();
+  if (name === 'main') { refreshMain(); lobby.refreshMain(); }
+  if (name === 'loadout') renderLoadouts();
+  if (name === 'main' || name === 'gameover') backPage = name;
+}
+
+function openMenu() {
+  if (!paused && staging() && net.session?.host !== net.id) net.send({ t: 'ready', ready: false });
+  game.trackProgress();
+  $('scope').classList.remove('on');
+  paused = true;
+  weapons.trigger = false;
+  weapons.ads = false;
+  closeChat();
+  touch.clear();
+  menu.classList.remove('hidden');
+  showPage(game.state === 'gameover' ? 'gameover' : 'main');
+  audio.setPaused(true);
+  hud.setLocked(false);
+  refreshInput();
+}
+
+function returnToLobby() {
+  if (document.pointerLockElement) document.exitPointerLock();
+  else openMenu();
+}
+
+function closeMenu() {
+  if (lobby.host && !net.connected) return; // join first
+  paused = false;
+  started = true;
+  game.start();
+  menu.classList.add('hidden');
+  $('lockMsg').textContent = '';
+  audio.setPaused(false);
+  hud.setLocked(true);
+  if (staging()) {
+    if (net.session?.host === net.id) net.send({ t: 'start' });
+    else net.send({ t: 'ready', ready: true });
+  }
+  refreshInput();
+}
+
+function requestPlay(event) {
+  audio.start();
+  if (event?.pointerType) touchMode = event.pointerType !== 'mouse';
+  applyResolution();
+  if (touchMode) { closeMenu(); return; }
+  const dom = renderer.domElement;
+  try {
+    const p = dom.requestPointerLock();
+    if (p && p.catch) {
+      p.catch(() => {
+        $('lockMsg').textContent = 'Couldn’t capture the mouse (browsers block it briefly after Esc) — click again.';
+      });
+    }
+  } catch {
+    $('lockMsg').textContent = 'Could not capture the mouse — click again.';
+  }
+}
+
+game.onGameOver = (stats) => {
+  const R = stats.records;
+  $('goRounds').textContent = `${stats.mode === 'daily' ? `Daily · ${stats.daily.mod.name} — ` : ''}You survived ${stats.round} round${stats.round === 1 ? '' : 's'}`;
+  const mins = Math.floor(stats.time / 60);
+  const cells = [
+    ['points earned', stats.earned.toLocaleString(), R.bestPoints],
+    ['kills', stats.kills, R.bestKills],
+    ['headshots', stats.headshots],
+    ['accuracy', `${stats.accuracy}%`, R.bestAccuracy],
+    ['limbs severed', stats.limbs],
+    ['crawlers made', stats.crawlers],
+    ['melee kills', stats.melee],
+    ['boards rebuilt', stats.boards],
+    ['gates opened', stats.gates],
+    ['weapons forged', stats.forged],
+    ['time survived', `${mins}:${String(Math.floor(stats.time % 60)).padStart(2, '0')}`],
+    ['favourite', stats.favourite]
+  ];
+  $('goStats').innerHTML = cells.map(([name, value, record]) =>
+    `<div class="${record ? 'record' : ''}"><span class="${name === 'favourite' ? 'text' : ''}">${value}</span>${name}${record ? ' <em>NEW BEST</em>' : ''}</div>`).join('');
+  $('goBest').textContent = R.bestRound ? 'New personal best round!' : `Best: round ${profile.data.bestRound}`;
+  if (R.daily) $('goBest').textContent += ' · Best daily run today';
+  $('goUnlock').textContent = stats.unlocked.length ? `Loadout unlocked: ${stats.unlocked.join(', ')}` : '';
+  if (document.pointerLockElement) document.exitPointerLock();
+  else openMenu();
+};
+
+document.addEventListener('pointerlockchange', () => {
+  if (document.pointerLockElement === renderer.domElement) closeMenu();
+  else openMenu();
+});
+document.addEventListener('pointerlockerror', () => {
+  $('lockMsg').textContent = 'Couldn’t capture the mouse (browsers block it briefly after Esc) — click again.';
+});
+
+function newRun(event) {
+  game.reset();
+  game.state = 'menu';
+  requestPlay(event);
+}
+
+$('btnPlay').addEventListener('click', (event) => {
+  if (game.state !== 'playing' && game.state !== 'dying') game.mode = 'normal';
+  requestPlay(event);
+});
+$('btnDaily').addEventListener('click', (event) => {
+  game.reset();
+  game.mode = 'daily';
+  requestPlay(event);
+});
+$('btnLoadout').addEventListener('click', () => showPage('loadout'));
+$('btnBack3').addEventListener('click', () => showPage('main'));
+$('btnMain').addEventListener('click', () => {
+  game.reset();
+  game.mode = 'normal';
+  $('btnPlay').textContent = 'Play';
+  $('btnRestart').hidden = true;
+  showPage('main');
+});
+$('btnRestart').addEventListener('click', newRun);
+$('btnAgain').addEventListener('click', newRun);
+$('btnSettings').addEventListener('click', () => showPage('settings'));
+$('btnGoSettings').addEventListener('click', () => showPage('settings'));
+$('btnControls').addEventListener('click', () => showPage('controls'));
+$('btnBack').addEventListener('click', () => showPage(backPage));
+$('btnBack2').addEventListener('click', () => showPage('main'));
+$('btnReset').addEventListener('click', () => settings.reset());
+
+// Handy for tinkering from the browser console.
+window.game = { THREE, scene, camera, renderer, composer, world, player, settings, hud, audio, weapons, zombies, director: game, effects, net };
+window.game.unpause = () => closeMenu(); // play without pointer lock (debugging)
+
+// --- input ---------------------------------------------------------------
+const keys = new Set();
+const staging = () => net.connected && !net.session?.started;
+const playing = () => !paused && !staging() && game.state === 'playing';
+const canAct = () => playing() && chatForm.hidden && !game.downed;
+const touch = new TouchControls($('touchControls'), {
+  pause: openMenu,
+  chat: openChat,
+  look: (x, y) => { if (canAct()) player.look(x * 2, y * 2); },
+  fire: (held) => {
+    weapons.trigger = held && canAct();
+    if (weapons.trigger) weapons.triggerPressed = true;
+  },
+  aim: (held) => { weapons.ads = held && canAct(); },
+  reload: (held) => { if (held && canAct()) weapons.reload(); },
+  melee: (held) => { if (held && canAct()) weapons.melee(); },
+  switch: (held) => { if (held && canAct()) weapons.cycle(1); },
+  use: (held) => { if (held && canAct()) game.interact(); }
+});
+
+function refreshInput() {
+  document.body.classList.toggle('touch-mode', touchMode);
+  touch.root.hidden = !touchMode || paused;
+  touch.root.classList.toggle('waiting', staging());
+  $('waitingForHost').hidden = !staging() || paused;
+  touch.root.querySelector('[data-touch="chat"]').hidden = !net.connected;
+}
+window.addEventListener('keydown', (e) => {
+  if (paused) {
+    if (e.code === 'Escape' && (pages.settings.hidden === false || pages.controls.hidden === false)) showPage(backPage);
+    return;
+  }
+  if (net.connected && (e.code === 'KeyT' || e.code === 'Enter')) {
+    e.preventDefault();
+    openChat();
+    return;
+  }
+  if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+  if (e.code === 'Minus') { settings.bump('fog', -10); e.preventDefault(); }
+  if (e.code === 'Equal') { settings.bump('fog', 10); e.preventDefault(); }
+  if (playing() && !e.repeat && !game.downed) {
+    if (e.code === 'KeyR') weapons.reload();
+    if (e.code === 'KeyE' || e.code === 'KeyF') game.interact();
+    if (e.code === 'KeyV' || e.code === 'KeyQ') weapons.melee();
+    if (e.code === 'Digit1') weapons.select(0);
+    if (e.code === 'Digit2') weapons.select(1);
+  }
+  keys.add(e.code);
+});
+window.addEventListener('keyup', (e) => keys.delete(e.code));
+window.addEventListener('blur', () => { keys.clear(); touch.clear(); weapons.trigger = weapons.ads = false; });
+
+document.addEventListener('mousedown', (e) => {
+  if (touchMode || !canAct()) return;
+  if (e.button === 0) { weapons.trigger = true; weapons.triggerPressed = true; }
+  if (e.button === 2) weapons.ads = true;
+});
+document.addEventListener('mouseup', (e) => {
+  if (e.button === 0) weapons.trigger = false;
+  if (e.button === 2) weapons.ads = false;
+});
+document.addEventListener('contextmenu', (e) => e.preventDefault());
+document.addEventListener('wheel', (e) => {
+  if (playing()) weapons.cycle(e.deltaY > 0 ? 1 : -1);
+}, { passive: true });
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  applyResolution();
+});
+
+// --- main loop ------------------------------------------------------------
+const clock = new THREE.Clock();
+const camDir = new THREE.Vector3();
+const vmGround = new THREE.Color();
+const sunNDC = new THREE.Vector3();
+
+openMenu();
+$('loading').classList.add('done');
+lobby.start();
+
+renderer.setAnimationLoop(() => {
+  const realDt = Math.min(clock.getDelta(), 0.05);
+  lastDrawn = performance.now();
+  if (!window.game.manual) frame(realDt); // manual = driven by game.step() (testing)
+});
+// Browsers stop animation frames in hidden tabs, which would freeze the world
+// for everyone if the host switched windows. A worker timer keeps it ticking.
+const ticker = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 50)'], { type: 'text/javascript' })));
+let lastTick = performance.now();
+let lastDrawn = performance.now();
+ticker.onmessage = () => {
+  const now = performance.now();
+  const step = Math.min((now - lastTick) / 1000, 0.1);
+  lastTick = now;
+  // no animation frame lately (minimised, covered or throttled window)
+  if (net.connected && !window.game.manual && now - lastDrawn > 200) frame(step, false);
+};
+// Advance the simulation by hand (testing): game.step(seconds, render?)
+window.game.step = (seconds, render = false) => {
+  for (let t = 0; t < seconds; t += 1 / 30) frame(1 / 30, render);
+};
+
+function frame(realDt, render = true) {
+  // Loaded while the window had no size (minimised / hidden): fix the
+  // projection as soon as there is one, or the view stays blank.
+  if (!Number.isFinite(camera.aspect) && window.innerHeight > 0) window.dispatchEvent(new Event('resize'));
+  // a shared world can't be paused: only your own controls stop
+  const waiting = staging();
+  const dt = waiting || (paused && !net.connected) ? 0 : realDt;
+  if (paused || waiting || game.downed) keys.clear();
+
+  // Update controller state
+  controllerHandler.update();
+  
+  // Update controller status display
+  updateControllerStatus(controllerHandler);
+  
+  // Title screen: slow pan until the first Play.
+  if (!started) player.yaw += realDt * 0.04;
+
+  // Aiming slows you down and lowers mouse speed.
+  player.moveScale = 1 - weapons.adsT * 0.35;
+  player.lookScale = THREE.MathUtils.lerp(1, adsSensitivity, weapons.adsT);
+
+  if (game.downed) player.moveScale = 0;
+  player.update(dt, keys, world.day, touchMode && canAct() ? touch : null);
+  touch.jumpQueued = false;
+  
+  // Handle controller input
+  if (controllerHandler.isConnected() && !touchMode && canAct()) {
+    handleControllerInput(controllerHandler, keys, weapons);
+  }
+  const before = net.connected ? world.coins.map((c) => c.id) : null;
+  const collectedNow = world.update(dt, player.pos, camera, !waiting);
+  if (before && collectedNow) {
+    const left = new Set(world.coins.map((c) => c.id));
+    for (const id of before) if (!left.has(id)) net.coinCollected(id);
+  }
+  for (let i = 0; i < collectedNow; i++) {
+    audio.coin();
+    game.addPoints(250);
+  }
+  game.useHeld = canAct() && (keys.has('KeyE') || keys.has('KeyF') || touch.held.has('use'));
+  if (!waiting) game.update(dt);
+  weapons.setLighting({
+    sunDir: world.sun.position.clone().sub(world.sunTarget.position).normalize(),
+    sunColor: world.sun.color,
+    sunI: world.sun.intensity,
+    moonDir: world.moonLight.position.clone().sub(world.sunTarget.position).normalize(),
+    moonI: world.moonLight.intensity,
+    sky: world.zenith.clone().lerp(world.horizon, 0.5),
+    ground: vmGround.setRGB(0.22, 0.2, 0.15).multiplyScalar(0.15 + world.day * 0.85),
+    env: scene.environment,
+    night: 1 - world.day
+  });
+  weapons.update(dt, { enabled: canAct() }, 1 - world.day);
+  net.update(realDt);
+  $('scope').classList.toggle('on', !!weapons.scoped && !paused && game.state === 'playing');
+  effects.update(dt);
+  hud.update(realDt, camera);
+
+  audio.setDay(world.day);
+  audio.ambience(dt);
+  hud.setScore(world.collected, world.coinTotal);
+  hud.tickFps(realDt);
+
+  // Dynamic crosshair: the gap reflects current weapon spread.
+  const d = weapons.def;
+  if (d) {
+    const spread = weapons.currentSpread();
+    const px = (spread / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) * (window.innerHeight / 2);
+    hud.setCrosshair(4 + px, weapons.adsT < 0.6 && weapons.sprintT < 0.5 && game.state === 'playing');
+  }
+
+  camera.getWorldDirection(camDir);
+  hud.drawMinimap(player.pos.x, player.pos.z, camDir.x, camDir.z, world, {
+    zombies: zombies.list, stations: game.stations, base: game.base, players: net.markers()
+  });
+
+  // God rays: aim the radial blur at the sun's screen position.
+  sunNDC.copy(world.sunDisc.position).project(camera);
+  const onScreen = sunNDC.z < 1 && Math.abs(sunNDC.x) < 1.6 && Math.abs(sunNDC.y) < 1.6;
+  if (godRaysOn && onScreen && world.sunDisc.visible && world.day > 0.05) {
+    godRaysPass.enabled = true;
+    godRaysPass.uniforms.uSunPos.value.set((sunNDC.x + 1) * 0.5, (sunNDC.y + 1) * 0.5);
+    godRaysPass.uniforms.uIntensity.value = world.day * 0.2;
+  } else {
+    godRaysPass.enabled = false;
+  }
+
+  gradePass.uniforms.uTime.value += realDt;
+  gradePass.uniforms.uNight.value = 1 - world.day;
+  renderer.getDrawingBufferSize(gradePass.uniforms.uRes.value);
+  if (render) composer.render();
+}
+
+// Handle controller input
+function handleControllerInput(controller, keys, weapons) {
+  // Get analog stick values for movement
+  const moveX = controller.getAxis('left_stick_x');
+  const moveY = controller.getAxis('left_stick_y');
+  
+  // Get right stick for camera look
+  const lookX = controller.getAxis('right_stick_x');
+  const lookY = controller.getAxis('right_stick_y');
+  
+  // Handle shooting (A button)
+  if (controller.getButton('a')) {
+    weapons.trigger = true;
+    weapons.triggerPressed = true;
+  } else {
+    weapons.trigger = false;
+  }
+  
+  // Handle reload (B button)
+  if (controller.getButton('b')) {
+    weapons.reload();
+  }
+  
+  // Handle other actions based on button presses
+  if (controller.getButton('x')) {
+    // Use item (equivalent to E/F keys)
+    keys.add('KeyE');
+  } else {
+    keys.delete('KeyE');
+  }
+  
+  if (controller.getButton('y')) {
+    // Throw grenade (equivalent to Q key)
+    weapons.melee();
+  }
+  
+  // Handle movement with controller sticks
+  if (Math.abs(moveX) > controller.deadZone || Math.abs(moveY) > controller.deadZone) {
+    // Apply movement to player using the existing key-based movement logic
+    // We'll simulate key presses for movement
+    if (moveY > controller.deadZone) {
+      keys.add('KeyW');
+      keys.delete('KeyS');
+    } else if (moveY < -controller.deadZone) {
+      keys.add('KeyS');
+      keys.delete('KeyW');
+    } else {
+      keys.delete('KeyW');
+      keys.delete('KeyS');
+    }
+    
+    if (moveX > controller.deadZone) {
+      keys.add('KeyD');
+      keys.delete('KeyA');
+    } else if (moveX < -controller.deadZone) {
+      keys.add('KeyA');
+      keys.delete('KeyD');
+    } else {
+      keys.delete('KeyA');
+      keys.delete('KeyD');
+    }
+  } else {
+    // Clear movement keys if sticks are not active
+    keys.delete('KeyW');
+    keys.delete('KeyS');
+    keys.delete('KeyA');
+    keys.delete('KeyD');
+  }
+  
+  // Handle camera look with right stick
+  if (Math.abs(lookX) > controller.deadZone || Math.abs(lookY) > controller.deadZone) {
+    // Apply camera rotation through mouse movement simulation
+    // This is a simplified approach - in a real implementation, we'd need to
+    // integrate with the camera rotation system
+  }
+  
+  // Handle weapon switching with D-pad
+  if (controller.getButton('dpad_left')) {
+    weapons.cycle(-1);
+  }
+  if (controller.getButton('dpad_right')) {
+    weapons.cycle(1);
+  }
+  
+  // Handle aiming (right bumper) - equivalent to right mouse button
+  if (controller.getButton('rb')) {
+    weapons.ads = true;
+  } else {
+    weapons.ads = false;
+  }
+  
+  // Handle sprint (left bumper) - equivalent to shift key
+  if (controller.getButton('lb')) {
+    // We don't need to add keys here, as the player class handles sprinting
+    // based on the running state and key presses
+  }
+}
+
+// Update controller status display
+function updateControllerStatus(controller) {
+  const controllerStatus = document.getElementById('controller-status');
+  if (controllerStatus) {
+    if (controller.isConnected()) {
+      controllerStatus.textContent = `Controller: ${controller.getName()}`;
+      controllerStatus.style.color = 'green';
+    } else {
+      controllerStatus.textContent = 'Controller: Not connected';
+      controllerStatus.style.color = 'red';
+    }
+  }
+}
+
+export { WEAPONS };
