@@ -1,0 +1,32 @@
+name: Build Windows Installer for QA
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-2022
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '6.0.x'
+      - name: Install WiX
+        run: dotnet tool install --global wix --version 4.0.6
+      - name: Build the game bundle and test MSI
+        run: |
+          python make_release.py (Get-Content VERSION -Raw).Trim() 'Windows installer QA'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python make_windows_installer.py --test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Test install, startup, and uninstall
+        run: ./installer/test-msi.ps1 -Package release/NightfallIsland-test.msi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nightfall-Island-Windows-QA
+          path: release/NightfallIsland-test.msi
+          if-no-files-found: error

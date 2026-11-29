@@ -45,6 +45,23 @@ INTERNET MULTIPLAYER
 
 DESKTOP UPDATES
 
+WINDOWS INSTALLER
+  The retired NightfallIslandSetup.exe remains excluded from GitHub Pages.
+  Do not republish it. Open Actions > Build Windows Installer for QA to
+  build an unsigned test MSI and verify installation, shortcuts, local
+  server startup and uninstall on a fresh runner. Keep that artifact private.
+
+  For a release, install the WiX 4.0.6 command-line tool and Windows SDK
+  SignTool on the signing computer. Set NIGHTFALL_CERT_THUMBPRINT to the
+  thumbprint of your trusted code-signing certificate in the current
+  user's certificate store. Run python make_windows_installer.py after
+  building the release ZIP. The build signs and verifies both the launcher
+  and release/NightfallIsland.msi.
+
+  Verify the signed MSI with updated Defender and test install, shortcut
+  launch, offline play, updates, and uninstall on a clean Windows PC.
+  Only then publish NightfallIsland.msi and restore the Windows link.
+
 The desktop download checks the public version.json on GitHub Pages when
 start.bat or server.py starts with internet access. Install version 1.2.1
 or newer once to enable automatic updates.
@@ -53,11 +70,9 @@ EVERY UPDATE
   1. Change the game.
   2. Double-click make-release.bat. Give a higher version number and one
      line about what changed.
-  3. Commit NightfallIslandSetup.exe, NightfallIsland.zip, and version.json
-     in the root of the GitHub Pages publishing branch together. Include
-     index.html so GitHub Pages shows the Windows download.
-     On 64-bit Windows, make-release.bat builds the installer as well.
-     The installer is unsigned and includes a verified Python runtime.
+  3. Commit the matching NightfallIsland.zip and version.json in the
+     root of the GitHub Pages publishing branch together. The MSI is
+     built and reviewed separately.
   Players receive the update the next time they open the game online.
   GitHub Pages can take a few minutes to publish the files.
 

@@ -1,7 +1,7 @@
 NIGHTFALL ISLAND - HOW TO PLAY
 
 WINDOWS
-  Download NightfallIslandSetup.exe and open it once. After setup, launch
+  When available, download NightfallIsland.msi and open it once. After setup, launch
   Nightfall Island from the desktop or Start menu. Setup includes Python.
   The launcher checks for updates, starts the local server, then opens the
   game window. Use the notification-area icon to reopen or quit the game.
