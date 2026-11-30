@@ -1,6 +1,6 @@
 self.nightfallRelease = {
-  "version": "1.11.6",
-  "revision": "e4f56dba643d0ffa",
+  "version": "1.11.7",
+  "revision": "b93d1961b0f190b5",
   "assets": [
     "./",
     "manifest.webmanifest",
@@ -35,6 +35,7 @@ self.nightfallRelease = {
     "js/player.js",
     "js/post.js",
     "js/progression.js",
+    "js/rain.js",
     "js/settings.js",
     "js/sprites.js",
     "js/textures.js",

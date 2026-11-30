@@ -1,6 +1,6 @@
 {
-  "version": "1.11.6",
+  "version": "1.11.7",
   "url": "NightfallIsland.zip",
-  "sha256": "35b600e564ef27d1397fe9220722e9c4845daa027334c1e85c16bcd16fd76309",
-  "notes": "Ambient occlusion now fades with the fog instead of drawing over it, and mist billboards no longer stamp blocky shadows"
+  "sha256": "f19757f902a89bea5a12ff1361970b0449e8cc7743c23218ee8daa75ad20a075",
+  "notes": "Rain squalls with wet, slick ground and rain sound; torch and lantern lights fade instead of popping by distance; zombie eyes now glow through bloom"
 }
