@@ -2,6 +2,7 @@ import {
 	Matrix4,
 	Vector2
 } from 'three';
+import { FOG_GLSL } from './post.js'; // share the height-fog maths (js/post.js)
 
 /**
  * References:
@@ -33,6 +34,8 @@ const SSAOShader = {
 		'kernelRadius': { value: 8 },
 		'minDistance': { value: 0.005 },
 		'maxDistance': { value: 0.05 },
+		'cameraWorldMatrix': { value: new Matrix4() },
+		'fogDensity': { value: 0 },
 
 	},
 
@@ -66,9 +69,14 @@ const SSAOShader = {
 		uniform float minDistance; // avoid artifacts caused by neighbour fragments with minimal depth difference
 		uniform float maxDistance; // avoid the influence of fragments which are too far away
 
+		uniform mat4 cameraWorldMatrix; // view space -> world space, for the fog test
+		uniform float fogDensity;      // scene exponential fog (see js/post.js)
+
 		varying vec2 vUv;
 
 		#include <packing>
+
+		${FOG_GLSL}
 
 		float getDepth( const in vec2 screenPosition ) {
 
@@ -173,6 +181,14 @@ const SSAOShader = {
 				}
 
 				occlusion = clamp( occlusion / float( KERNEL_SIZE ), 0.0, 1.0 );
+
+				// Fog is baked into the scene colour before this pass, so the AO
+				// map used to draw straight over the mist and read as dark smog.
+				// Occlusion now fades out at exactly the rate the height fog
+				// fades in (the maths is shared with js/post.js).
+				vec3 worldPosition = ( cameraWorldMatrix * vec4( viewPosition, 1.0 ) ).xyz;
+				float fogFactor = nightfallFogFactor( worldPosition, fogDensity );
+				occlusion *= 1.0 - fogFactor;
 
 				gl_FragColor = vec4( vec3( 1.0 - occlusion ), 1.0 );
 

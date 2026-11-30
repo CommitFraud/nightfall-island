@@ -11,6 +11,26 @@ import { ShaderPass } from './three-ShaderPass.js';
 const FOG_BASE = -3.0;    // height where the fog is thickest (water level)
 const FOG_FALLOFF = 0.045; // how quickly it thins with altitude (per metre)
 
+// Shared by fog_fragment and the SSAO pass: the fog coverage of a world-space
+// point. Returning it as a function keeps the post-fx passes in agreement, so
+// ambient occlusion can fade out at exactly the rate the fog fades in.
+export const FOG_GLSL = /* glsl */`
+float nightfallFogFactor(vec3 fogWorldPos, float fogDensity) {
+  vec3 fogRay = fogWorldPos - cameraPosition;
+  float fogDist = length(fogRay);
+  float rdy = fogRay.y / max(fogDist, 1e-4);
+  float b = ${FOG_FALLOFF.toFixed(4)};
+  float camH = cameraPosition.y - (${FOG_BASE.toFixed(2)});
+  // integral of density * exp(-b * height) along the view ray
+  float fogAmount = fogDensity * exp(-camH * b) * fogDist;
+  if (abs(rdy) > 0.0005) {
+    fogAmount *= (1.0 - exp(-fogDist * rdy * b)) / (fogDist * rdy * b);
+  }
+  // a floor of plain distance haze so far terrain still fades into the sky
+  return clamp(1.0 - exp(-fogAmount * 1.25 - pow(fogDensity * fogDist * 0.55, 2.0)), 0.0, 1.0);
+}
+`;
+
 export function installHeightFog() {
   const C = THREE.ShaderChunk;
   C.fog_pars_vertex = `
@@ -34,22 +54,12 @@ export function installHeightFog() {
     uniform float fogNear;
     uniform float fogFar;
   #endif
+  ${FOG_GLSL}
 #endif`;
   C.fog_fragment = `
 #ifdef USE_FOG
   #ifdef FOG_EXP2
-    vec3 fogRay = vFogWorldPos - cameraPosition;
-    float fogDist = length(fogRay);
-    float rdy = fogRay.y / max(fogDist, 1e-4);
-    float b = ${FOG_FALLOFF.toFixed(4)};
-    float camH = cameraPosition.y - (${FOG_BASE.toFixed(2)});
-    // integral of density * exp(-b * height) along the view ray
-    float fogAmount = fogDensity * exp(-camH * b) * fogDist;
-    if (abs(rdy) > 0.0005) {
-      fogAmount *= (1.0 - exp(-fogDist * rdy * b)) / (fogDist * rdy * b);
-    }
-    // a floor of plain distance haze so far terrain still fades into the sky
-    float fogFactor = 1.0 - exp(-fogAmount * 1.25 - pow(fogDensity * fogDist * 0.55, 2.0));
+    float fogFactor = nightfallFogFactor(vFogWorldPos, fogDensity);
   #else
     float fogFactor = smoothstep(fogNear, fogFar, vFogDepth);
   #endif

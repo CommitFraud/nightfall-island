@@ -190,6 +190,13 @@ class SSAOPass extends Pass {
 		this.ssaoMaterial.uniforms[ 'kernelRadius' ].value = this.kernelRadius;
 		this.ssaoMaterial.uniforms[ 'minDistance' ].value = this.minDistance;
 		this.ssaoMaterial.uniforms[ 'maxDistance' ].value = this.maxDistance;
+		// The camera moves and the weather shifts every frame; the AO has to
+		// fade out with the scene's height fog rather than over it.
+		{
+			const fog = this.scene.fog;
+			this.ssaoMaterial.uniforms[ 'cameraWorldMatrix' ].value.copy( this.camera.matrixWorld );
+			this.ssaoMaterial.uniforms[ 'fogDensity' ].value = ( fog && fog.isFogExp2 ) ? fog.density : 0;
+		}
 		this.renderPass( renderer, this.ssaoMaterial, this.ssaoRenderTarget );
 
 		// render blur
