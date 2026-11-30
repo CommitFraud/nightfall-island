@@ -27,7 +27,8 @@ def main():
     for name in ["service-worker.js", *assets]:
         fingerprint.update(name.encode("utf-8"))
         fingerprint.update(hashlib.sha256((ROOT / ("index.html" if name == "./" else name)).read_bytes()).digest())
-    web_release = {"version": version, "revision": fingerprint.hexdigest()[:16], "assets": assets}
+    web_release = {"version": version, "revision": fingerprint.hexdigest()[:16],
+                   "assets": [*assets, "js/offline-assets.js"]}
     source = f"self.nightfallRelease = {json.dumps(web_release, indent=2)};\n"
     (ROOT / "js/offline-assets.js").write_text(source, encoding="utf-8")
     release = ROOT / "release"

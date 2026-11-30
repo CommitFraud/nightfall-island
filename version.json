@@ -1,6 +1,6 @@
 {
-  "version": "1.6.0",
+  "version": "1.6.3",
   "url": "NightfallIsland.zip",
-  "sha256": "62014d04c48509d426180f51609152c60256e96a6d8da1329a6713c215a37b92",
-  "notes": "Touchscreen and controller improvements, direct play link, and new game branding."
+  "sha256": "3b29f9e2cc2434cb6145970701a458f67ea25700e4a3272263890b0ae11555fe",
+  "notes": "Improve Xbox and DualSense detection and add browser controller diagnostics."
 }

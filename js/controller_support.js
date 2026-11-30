@@ -2,6 +2,11 @@ const BUTTONS = {
   south: 0, east: 1, west: 2, north: 3, use: 5, aim: 6, fire: 7,
   back: 8, menu: 9, sprint: 10, melee: 11, up: 12, down: 13, left: 14, right: 15
 };
+// Chromium's Windows HID layouts for Xbox Bluetooth and DualSense.
+const WINDOWS_RAW = {
+  xbox: [0, 1, 3, 4, 6, 7, null, null, 10, 11, 13, 14],
+  ps5: [1, 2, 0, 3, 4, 5, null, null, 8, 9, 10, 11]
+};
 
 export function controllerType(id = '') {
   if (/dualsense|playstation\s*5|054c.*(?:0ce6|0df2)/i.test(id)) return 'ps5';
@@ -18,6 +23,28 @@ export function stick(axes, index, deadZone) {
   return [x / length * strength, y / length * strength];
 }
 
+function sample(pad, deadZone, windows) {
+  const pressed = (button) => !!button && (button.pressed || button.value >= 0.4);
+  if (pad.mapping === 'standard') {
+    return { pad, buttons: pad.buttons.map(pressed), move: stick(pad.axes, 0, deadZone),
+      look: stick(pad.axes, 2, deadZone), mapping: 'standard' };
+  }
+  const type = controllerType(pad.id);
+  const raw = WINDOWS_RAW[type];
+  if (!windows || !raw || pad.axes.length < 10 || pad.buttons.length <= Math.max(...raw)) return null;
+  const buttons = raw.map((index) => index !== null && pressed(pad.buttons[index]));
+  buttons[6] = pad.axes[3] > 0.15;
+  buttons[7] = pad.axes[4] > 0.15;
+  const hat = pad.axes[9];
+  const direction = hat >= -1 && hat <= 1 && hat !== 0 ? Math.round((hat + 1) * 3.5) : -1;
+  buttons.push([7, 0, 1].includes(direction), [3, 4, 5].includes(direction),
+    [5, 6, 7].includes(direction), [1, 2, 3].includes(direction));
+  return { pad, buttons, move: stick(pad.axes, 0, deadZone),
+    look: stick([pad.axes[2], pad.axes[5]], 0, deadZone), mapping: 'windows-hid' };
+}
+
+const inUse = (input) => input.buttons.some(Boolean) || input.move.some(Boolean) || input.look.some(Boolean);
+
 export class ControllerHandler {
   previous = [];
   buttons = [];
@@ -25,21 +52,33 @@ export class ControllerHandler {
   look = [0, 0];
   pad = null;
   seen = null;
+  access = 'available';
+  mapping = '';
+  receivedInput = false;
 
-  update(deadZone, pads) {
+  update(deadZone, pads, windows = /Windows|^Win/.test(globalThis.navigator?.platform || globalThis.navigator?.userAgent || '')) {
     if (!pads) {
-      try { pads = navigator.getGamepads?.() || []; }
-      catch { pads = []; }
+      try {
+        this.access = typeof navigator.getGamepads === 'function' ? 'available' : 'missing';
+        pads = navigator.getGamepads?.() || [];
+      } catch {
+        this.access = 'blocked';
+        pads = [];
+      }
     }
     const connected = [...pads].filter((pad) => pad?.connected);
-    this.seen = connected.find((pad) => pad.mapping === 'standard') || connected[0] || null;
-    const candidates = connected.filter((pad) => pad.mapping === 'standard');
-    const pad = candidates.find((p) => p.index === this.pad?.index) || candidates[0] || null;
-    this.previous = pad?.index === this.pad?.index ? this.buttons : [];
-    this.pad = pad;
-    this.buttons = pad ? pad.buttons.map((b) => b.pressed || b.value >= 0.4) : [];
-    this.move = stick(pad?.axes || [], 0, deadZone);
-    this.look = stick(pad?.axes || [], 2, deadZone);
+    const candidates = connected.map((pad) => sample(pad, deadZone, windows)).filter(Boolean);
+    const previous = candidates.find(({ pad }) => pad.index === this.pad?.index);
+    const next = previous && inUse(previous) ? previous : candidates.find(inUse) || previous || candidates[0];
+    const same = !!next && next.pad.index === this.pad?.index && next.pad.id === this.pad.id;
+    this.previous = same ? this.buttons : [];
+    this.pad = next?.pad || null;
+    this.seen = this.pad || connected[0] || null;
+    this.buttons = next?.buttons || [];
+    this.move = next?.move || [0, 0];
+    this.look = next?.look || [0, 0];
+    this.mapping = next?.mapping || '';
+    this.receivedInput = !!next && ((same && this.receivedInput) || inUse(next));
   }
 
   held(action) { return !!this.buttons[BUTTONS[action]]; }

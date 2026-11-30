@@ -446,6 +446,7 @@ let recentInput = touchMode ? 'touch' : 'mouse';
 let inputMode = recentInput;
 let guideMode = recentInput;
 let lastControllerSignature = '';
+let controllerFocused = true;
 const staging = () => net.connected && !net.session?.started;
 const playing = () => !paused && !staging() && game.state === 'playing';
 const canAct = () => playing() && chatForm.hidden && !game.downed;
@@ -539,7 +540,13 @@ window.addEventListener('keydown', (e) => {
   keys.add(e.code);
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
-window.addEventListener('blur', () => { keys.clear(); touch.clear(); weapons.trigger = weapons.ads = false; });
+window.addEventListener('focus', () => { controllerFocused = true; });
+window.addEventListener('blur', () => {
+  controllerFocused = false;
+  keys.clear();
+  touch.clear();
+  weapons.trigger = weapons.triggerPressed = weapons.ads = false;
+});
 
 document.addEventListener('pointerdown', (e) => {
   if (!paused && e.target === renderer.domElement && e.pointerType === 'mouse' && inputMode !== 'mouse' && settings.get('inputMode') === 'auto') {
@@ -608,15 +615,15 @@ function frame(realDt, render = true) {
   // projection as soon as there is one, or the view stays blank.
   if (!Number.isFinite(camera.aspect) && window.innerHeight > 0) window.dispatchEvent(new Event('resize'));
   controllerHandler.update(settings.get('padDeadZone') / 100);
-  if (controllerHandler.active && document.hasFocus() && !touch.releases.size) recordInput('controller');
+  const controllerUsable = controllerFocused && document.visibilityState !== 'hidden';
+  if (controllerHandler.active && controllerUsable && !touch.releases.size) recordInput('controller');
   if (!controllerHandler.pad && recentInput === 'controller') recentInput = matchMedia('(pointer: coarse)').matches ? 'touch' : 'mouse';
   syncInputMode();
-  const controllerSignature = controllerHandler.seen
-    ? `${controllerHandler.seen.id}|${controllerHandler.seen.mapping}` : '';
+  const controllerSignature = `${controllerHandler.access}|${controllerHandler.seen?.id}|${controllerHandler.mapping}|${controllerHandler.receivedInput}`;
   if (!pages.controls.hidden && guideMode === 'controller' && controllerSignature !== lastControllerSignature) refreshControlGuide();
   lastControllerSignature = controllerSignature;
   player.lookScale = THREE.MathUtils.lerp(1, adsSensitivity, weapons.adsT);
-  const padMotion = inputMode === 'controller' && document.hasFocus() ? handleControllerInput(realDt) : null;
+  const padMotion = inputMode === 'controller' && controllerUsable ? handleControllerInput(realDt) : null;
   // a shared world can't be paused: only your own controls stop
   const waiting = staging();
   const dt = waiting || (paused && !net.connected) ? 0 : realDt;
@@ -715,6 +722,10 @@ function handleControllerInput(dt) {
   const pad = controllerHandler;
   if (!pad.pad) {
     weapons.trigger = weapons.ads = false;
+    return null;
+  }
+  if ($('browserUpdate').open) {
+    controllerMenu.update(pad, $('browserUpdate'), () => $('browserUpdateLater').click());
     return null;
   }
   if (pad.pressed('menu') && !controllerMenu.dialog.open) {

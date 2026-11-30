@@ -18,9 +18,16 @@ export function showControlGuide(mode, controller) {
   title.hidden = mode !== 'controller';
   if (mode === 'controller') {
     const names = { xbox: 'Xbox controller', ps5: 'PS5 DualSense', standard: 'Standard controller' };
-    const connection = pad ? `${names[model]} connected` : controller.seen
-      ? 'Controller detected without a standard mapping.' : 'Press a button on a connected controller to detect it.';
-    title.textContent = `${connection} Use the D-pad and bottom button to navigate menus.`;
+    if (pad) {
+      const detected = controller.receivedInput ? 'Input received.' : 'Press a face button or move a stick.';
+      title.textContent = `${names[model]} connected. ${detected} Use the D-pad and bottom button to navigate menus.`;
+    } else if (controller.seen) {
+      title.textContent = `The browser sees a controller, but its layout isn’t supported (${controller.seen.buttons.length} buttons, ${controller.seen.axes.length} axes).`;
+    } else if (controller.access !== 'available') {
+      title.textContent = 'This browser is not allowing gamepad input on this page. Open the hosted game in a full browser window.';
+    } else {
+      title.textContent = 'The browser hasn’t reported a controller. Click the game window, then press a face button. If it still doesn’t appear, reconnect the controller and retry in a regular browser tab.';
+    }
   }
   document.getElementById('controlBindings').replaceChildren(...ACTIONS.map((action, i) => {
     const row = document.createElement('tr');

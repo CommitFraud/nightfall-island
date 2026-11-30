@@ -6,12 +6,12 @@
   <meta name="theme-color" content="#101412">
   <title>Nightfall Island — Zombie Survival</title>
   <meta property="og:image" content="https://nightfall-island.onrender.com/nightfall-island-logo.png">
-  <link rel="icon" type="image/png" href="icon-192.png">
+  <link rel="icon" type="image/png" href="icon-192.png?brand=2">
   <script>
     if (location.hostname.endsWith('.github.io')) {
       document.documentElement.classList.add('download-page');
     } else if (!['localhost', '127.0.0.1'].includes(location.hostname)) {
-      document.write('<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-192.png">');
+      document.write('<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-192.png?brand=2">');
     }
   </script>
   <style>
@@ -179,6 +179,7 @@
       <button id="btnLeave" class="btn" hidden>Leave world</button>
       <button id="btnMulti" class="btn">Multiplayer</button>
       <button id="btnInstall" class="btn" type="button" hidden>Install game</button>
+      <button id="btnBrowserUpdate" class="btn small" type="button" hidden>Check for updates</button>
       <small id="installHelp" role="status" hidden></small>
       <button id="btnRestart" class="btn" hidden>Restart run</button>
       <button id="btnDaily" class="btn">Daily challenge</button>
@@ -265,6 +266,14 @@
       <button type="button" data-keyboard="space">Space</button>
       <button type="button" data-keyboard="delete">Delete</button>
       <button type="button" data-keyboard="done">Done</button>
+    </div>
+  </dialog>
+  <dialog id="browserUpdate" aria-labelledby="browserUpdateTitle">
+    <h2 id="browserUpdateTitle">Game update</h2>
+    <p id="browserUpdateStatus" role="status"></p>
+    <div class="update-actions">
+      <button id="browserUpdateNow" class="btn primary" type="button" hidden>Update now</button>
+      <button class="btn" type="button" id="browserUpdateLater">Later</button>
     </div>
   </dialog>
   <script type="module">

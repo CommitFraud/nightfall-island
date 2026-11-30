@@ -606,6 +606,14 @@ kbd {
 .control-table td { color: var(--ink); }
 .controller-mode :focus { outline: 2px solid var(--gold); outline-offset: 2px; }
 .row[hidden] { display: none; }
+#browserUpdate {
+  width: min(390px, calc(100vw - 40px)); box-sizing: border-box; padding: 22px;
+  border: 1px solid var(--line); border-radius: 12px; background: #111b1f; color: var(--ink);
+}
+#browserUpdate::backdrop { background: #000a; }
+#browserUpdate h2 { margin: 0 0 10px; font-size: 21px; }
+#browserUpdate p { color: var(--ink-dim); margin: 0 0 18px; }
+.update-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 #gamepadKeyboard { width: min(520px, 90vw); border: 1px solid #ffffff66; border-radius: 12px; background: #111b1f; color: var(--ink); }
 #gamepadKeyboard::backdrop { background: #0009; }
 #gamepadKeyboard output { display: block; min-height: 1.4em; margin-bottom: 10px; overflow-wrap: anywhere; }

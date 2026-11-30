@@ -1,5 +1,7 @@
 // "Update available" prompt. With start.bat + Python the game can install the
 // update itself; otherwise it links to the download.
+import './offline-assets.js';
+
 const $ = (id) => document.getElementById(id);
 
 const newer = (a, b) => {
@@ -18,6 +20,8 @@ async function getJson(url, options) {
 export const updateState = { available: false, current: '' };
 
 export async function checkForUpdate(installIfIdle = () => false) {
+  const loadedVersion = window.nightfallRelease.version;
+  $('versionLine').textContent = `Game version ${loadedVersion}`;
   let info = null;
   let download = '';
   try {
@@ -38,7 +42,9 @@ export async function checkForUpdate(installIfIdle = () => false) {
   }
   updateState.current = info.current;
   updateState.available = !!info.available;
-  $('versionLine').textContent = `Version ${info.current}`;
+  if (info.current && info.current !== loadedVersion) {
+    $('versionLine').textContent = `Game version ${loadedVersion} · Server ${info.current}`;
+  }
   if (!info.available) return;
 
   $('updateBox').hidden = false;

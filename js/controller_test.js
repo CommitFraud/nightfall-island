@@ -23,4 +23,20 @@ input.update(0.16, []);
 check(!input.held('fire') && !input.active, 'Disconnect resets input');
 input.update(0.16, [{ ...pad, mapping: '' }]);
 check(input.seen && !input.pad, 'Report an unmapped controller without guessing its axes');
+const rawButtons = Array.from({ length: 15 }, () => ({ pressed: false, value: 0 }));
+const raw = { ...pad, mapping: '', buttons: rawButtons, axes: [0, 0, 0, -1, -1, 0, 0, 0, 0, 2] };
+input.update(0.16, [raw], true);
+check(input.mapping === 'windows-hid' && !input.active, 'Recognize a neutral raw Xbox controller');
+raw.axes[4] = 0.75;
+raw.axes[5] = -0.8;
+raw.axes[9] = -1;
+rawButtons[7].pressed = true;
+input.update(0.16, [raw], true);
+check(input.pressed('fire') && input.pressed('use') && input.pressed('up') && input.look[1] < 0,
+  'Convert Xbox Bluetooth trigger, bumper, D-pad, and right stick');
+const sony = { ...raw, id: 'DualSense', index: 1, buttons: rawButtons.map(() => ({ pressed: false, value: 0 })),
+  axes: [0, 0, 0, -1, -1, 0, 0, 0, 0, 2] };
+sony.buttons[1].pressed = true;
+input.update(0.16, [{ ...pad, axes: [0, 0, 0, 0], buttons: buttons.map(() => ({ pressed: false, value: 0 })) }, sony], true);
+check(input.type === 'ps5' && input.pressed('south') && input.receivedInput, 'Use active DualSense instead of idle gamepad');
 console.log('PASS: controller detection, analog axes, button edges, and connection changes');

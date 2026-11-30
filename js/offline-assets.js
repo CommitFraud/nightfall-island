@@ -1,6 +1,6 @@
 self.nightfallRelease = {
-  "version": "1.6.0",
-  "revision": "889d115bd7b9b59d",
+  "version": "1.6.3",
+  "revision": "824495d33b9c739b",
   "assets": [
     "./",
     "manifest.webmanifest",
@@ -57,6 +57,7 @@ self.nightfallRelease = {
     "js/weapons.js",
     "js/world.js",
     "js/zombiebody.js",
-    "js/zombies.js"
+    "js/zombies.js",
+    "js/offline-assets.js"
   ]
 };
