@@ -1,6 +1,6 @@
 {
-  "version": "1.11.4",
+  "version": "1.11.6",
   "url": "NightfallIsland.zip",
-  "sha256": "f73c244d984e56dec21307c7d8d9cb5528b4f0c825c3107f5c94df84ac6ce919",
-  "notes": "Fair zombie assignments and clear approaches for unlocked windows, plus split-screen input groundwork"
+  "sha256": "35b600e564ef27d1397fe9220722e9c4845daa027334c1e85c16bcd16fd76309",
+  "notes": "Ambient occlusion now fades with the fog instead of drawing over it, and mist billboards no longer stamp blocky shadows"
 }
