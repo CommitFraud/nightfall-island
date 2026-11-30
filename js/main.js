@@ -183,6 +183,7 @@ const settings = new Settings({
       case 'bloom': bloomPass.enabled = v; break;
       case 'godrays': godRaysOn = v; break;
       case 'clouds': world.setCloudQuality([0, 14, 28, 48][v]); break;
+      case 'rain': world.rainSetting = v ? 1 : 0; break;
       case 'grass': world.setGrass(v / 100, undefined); break;
       case 'grassDist': world.setGrass(undefined, v); break;
       case 'aniso': world.tex.setAnisotropy(v); break;
@@ -447,6 +448,10 @@ $('btnControls').addEventListener('click', () => showPage('controls'));
 $('btnBack').addEventListener('click', () => showPage(backPage));
 $('btnBack2').addEventListener('click', () => showPage('main'));
 $('btnReset').addEventListener('click', () => settings.reset());
+
+// Everything that can get wet now exists (world, base, buildings, zombies),
+// so capture the dry material values once before rain can tint them.
+world.collectWetMaterials(scene);
 
 // Handy for tinkering from the browser console.
 window.game = { THREE, scene, camera, renderer, composer, world, player, settings, hud, audio, weapons, zombies, director: game, effects, net };
@@ -786,6 +791,7 @@ function frame(realDt, render = true, elapsed = realDt) {
   hud.update(realDt, camera);
 
   audio.setDay(world.day);
+  audio.setRain(world.rain);
   audio.ambience(dt);
   hud.tickFps(realDt);
 

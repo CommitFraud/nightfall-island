@@ -93,15 +93,26 @@
       }
       api.step(0.5, false);
     }
-    await info(`${W}x${H} tod=${w.timeOfDay.toFixed(3)} fog=${w.fogStrength} ssao=${api.settings.get('ssao')} zombies=${api.zombies.list.length}`);
+    // --squall: jump the world clock into the first scheduled squall and run
+    // until the curtain is up, to look at rain and the wet sheen.
+    if (q.get('shotSquall')) {
+      const sq = api.world.squalls[0];
+      api.world.clock = sq.start + sq.len * 0.5;
+      for (let i = 0; i < 150; i++) api.step(1 / 30, false);
+    }
+    const bark = api.director.base?.mats?.bark;
+    await info(`${W}x${H} tod=${w.timeOfDay.toFixed(3)} fog=${w.fogStrength} ssao=${api.settings.get('ssao')} rain=${w.rain.toFixed(2)} wet=${w.wet.toFixed(2)} `
+      + `wetMats=${(w.wetMats || []).length} barkRough=${bark ? bark.roughness.toFixed(2) : '-'} of dry ${bark ? bark.userData.dryRough.toFixed(2) : '-'} `
+      + `terrain uRain=${w.terrainMat?.userData?.uniforms?.uRain?.value?.toFixed?.(2)} `
+      + `shelter=${w.shelter.toFixed(2)} curtain=${(w.rain * (1 - 0.92 * w.shelter)).toFixed(2)}`);
 
     if (!q.get('shotCompare')) {
       await api.step(1 / 30, true);
-      await save('shot', snap());
+      const A = snap(); // the reference frame every ablation below diffs against
+      await save('shot', A);
       if (q.get('shotGlowAblate')) {
         // Measure the eye glow instead of squinting at it: render with the glow
-        // sprites, then with them hidden, and report what they contributed.
-        const A = snap();
+        // sprites hidden and report what they contributed.
         api.zombies.list.forEach((z) => { z.glow.visible = false; });
         await api.step(1 / 30, true);
         const B = snap();
@@ -119,6 +130,45 @@
         api.zombies.list.forEach((z) => { z.glow.visible = true; });
         await api.step(1 / 30, true);
         snap(); // leave the glowing frame on the surface for --crop
+      }
+      if (q.get('shotRainAblate')) {
+        // Measure the curtain instead of squinting at it: hide the rain points
+        // for one frame and report what they covered.
+        api.world.rainFx.points.visible = false;
+        await api.step(1 / 30, true);
+        const B = snap();
+        api.world.rainFx.points.visible = true;
+        let lifted = 0, peak = 0;
+        for (let k = 0; k < A.length; k += 4) {
+          const d = Math.max(Math.abs(A[k] - B[k]), Math.abs(A[k + 1] - B[k + 1]), Math.abs(A[k + 2] - B[k + 2]));
+          if (d > 4) lifted++;
+          if (d > peak) peak = d;
+        }
+        await info(`rain curtain covers ${lifted} pixels, peak delta ${peak}`);
+        await save('shot_no_rain', B);
+        await api.step(1 / 30, true);
+        snap(); // glowing frame back for --crop
+      }
+      if (q.get('shotWetAblate')) {
+        // Same view bone dry, to measure what the wet sheen actually contributes
+        // rather than trusting an eyeball against an overcast sky.
+        const rain = w.rain, wet = w.wet;
+        w.rain = 0; w.wet = 0;
+        await api.step(1 / 30, true);
+        const B = snap();
+        w.rain = rain; w.wet = wet;
+        let sum = 0, lifted = 0, peak = 0;
+        for (let k = 0; k < B.length; k += 4) {
+          const d = Math.abs(A[k] - B[k]) + Math.abs(A[k + 1] - B[k + 1]) + Math.abs(A[k + 2] - B[k + 2]);
+          sum += d;
+          if (d > 12) lifted++;
+          if (d > peak) peak = d;
+        }
+        await info(`wet vs dry: mean per-pixel delta ${(sum / (B.length / 4) / 3).toFixed(1)}, `
+          + `${lifted} pixels differ by >4/channel, peak ${peak}`);
+        await save('shot_dry', B);
+        await api.step(1 / 30, true);
+        snap(); // wet frame back on the surface for --crop
       }
       if (q.get('shotCrop')) {
         const [x, y, w, h] = q.get('shotCrop').split(',').map(Number);

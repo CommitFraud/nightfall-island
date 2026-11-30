@@ -7,10 +7,10 @@ const STORAGE_KEY = 'nightfall.settings.v1';
 const pct = (v) => `${Math.round(v)}%`;
 
 export const PRESETS = {
-  low:    { renderScale: 75,  aa: 0, shadows: 1, ssao: false, bloom: true, godrays: false, clouds: 1, grass: 40,  grassDist: 25, aniso: 2,  detail: false },
-  medium: { renderScale: 100, aa: 2, shadows: 2, ssao: false, bloom: true, godrays: true,  clouds: 2, grass: 60,  grassDist: 35, aniso: 4,  detail: true },
-  high:   { renderScale: 100, aa: 4, shadows: 2, ssao: true,  bloom: true, godrays: true,  clouds: 2, grass: 80,  grassDist: 45, aniso: 8,  detail: true },
-  ultra:  { renderScale: 100, aa: 8, shadows: 3, ssao: true,  bloom: true, godrays: true,  clouds: 3, grass: 100, grassDist: 70, aniso: 16, detail: true }
+  low:    { renderScale: 75,  aa: 0, shadows: 1, ssao: false, bloom: true, godrays: false, clouds: 1, rain: false, grass: 40,  grassDist: 25, aniso: 2,  detail: false },
+  medium: { renderScale: 100, aa: 2, shadows: 2, ssao: false, bloom: true, godrays: true,  clouds: 2, rain: true, grass: 60,  grassDist: 35, aniso: 4,  detail: true },
+  high:   { renderScale: 100, aa: 4, shadows: 2, ssao: true,  bloom: true, godrays: true,  clouds: 2, rain: true, grass: 80,  grassDist: 45, aniso: 8,  detail: true },
+  ultra:  { renderScale: 100, aa: 8, shadows: 3, ssao: true,  bloom: true, godrays: true,  clouds: 3, rain: true, grass: 100, grassDist: 70, aniso: 16, detail: true }
 };
 
 export const TABS = [
@@ -50,6 +50,8 @@ export const SCHEMA = [
   { key: 'godrays', tab: 'graphics', label: 'God rays', type: 'toggle', def: true },
   { key: 'clouds', tab: 'graphics', label: 'Volumetric clouds', type: 'select', def: 2,
     options: [[0, 'Off'], [1, 'Low'], [2, 'Medium'], [3, 'High']] },
+  { key: 'rain', tab: 'graphics', label: 'Rain & wet ground', type: 'toggle', def: true,
+    desc: 'Rain showers, the wet sheen they leave and the sound. Storm maps rain the most.' },
   { key: 'grass', tab: 'graphics', label: 'Grass & flower density', type: 'range', min: 0, max: 100, step: 5, def: 80, fmt: pct },
   { key: 'grassDist', tab: 'graphics', label: 'Grass draw distance', type: 'range', min: 15, max: 100, step: 5, def: 45, fmt: (v) => `${v} m`,
     desc: 'Grass blades are drawn within this radius around you. Larger costs more.' },

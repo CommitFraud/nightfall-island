@@ -9,6 +9,7 @@ import {
 import {
   makeBroadleaf, makePine, makeBush, makeRock, makeGrassBlade, makeFlower, foliageTextures
 } from './models.js';
+import { createRain } from './rain.js';
 
 const SIZE = 400;          // world is SIZE x SIZE units
 const HALF = SIZE / 2;
@@ -176,6 +177,19 @@ export class World {
     this.sky = this.horizon; // fog / background colour
     this.day = 1;
     this.fogStrength = 1;
+    // Weather: squalls are scheduled per map from the seed, so the same island
+    // rains in the same places every play, and rain leaves the world wet.
+    this.rainSetting = 1;   // graphics toggle (0 = no rain at all)
+    this.rain = 0;          // 0..1 live intensity
+    this.wet = 0;           // ground wetness: saturates with rain, dries slowly
+    this.shelter = 0;       // 1 when a floor slab is overhead (indoors)
+    this.squalls = [];
+    {
+      const wx = mulberry32(this.seed ^ 0x51ec7b);
+      for (let t = 30 + wx() * 150; t < 7200; t += 120 + wx() * 300) {
+        this.squalls.push({ start: t, len: 40 + wx() * 110, peak: 0.45 + wx() * 0.55 });
+      }
+    }
     this.shared = {
       time: { value: 0 },
       wind: { value: 1 },
@@ -210,6 +224,47 @@ export class World {
       this.getHeight(x + 2, z) - this.getHeight(x - 2, z),
       this.getHeight(x, z + 2) - this.getHeight(x, z - 2)
     ) / 4;
+  }
+
+  // Rain intensity for a given world clock: squall envelopes over a storm floor.
+  // Pure (no scene state) so the scheduling is unit-testable.
+  rainLevelAt(t) {
+    let level = this.weather === 1 ? 0.4 + 0.25 * Math.sin(t * 0.11) : 0;
+    for (const s of this.squalls) {
+      const e = t - s.start;
+      if (e < -2 || e > s.len + 24) continue;
+      const envelope = smoothstep(0, 9, e) * smoothstep(s.len + 22, s.len + 4, e);
+      level = Math.max(level, s.peak * envelope * (0.82 + 0.18 * Math.sin(t * 0.7 + s.start)));
+    }
+    return Math.min(1, Math.max(0, level));
+  }
+
+  // Wet surfaces. Collected once after every subsystem has built its meshes
+  // (base timber and buildings are constructed after World.build), and captured
+  // at their dry values so a squall can darken and slick them, then let them
+  // dry back. The terrain opts out: its shader already owns roughness, so rain
+  // goes through its uRain uniform instead (see js/materials.js).
+  collectWetMaterials(scene) {
+    this.wetMats = [];
+    scene.traverse((o) => {
+      const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+      for (const m of mats) {
+        if (!m || (!m.isMeshStandardMaterial && !m.isMeshPhysicalMaterial)) continue;
+        if (m.userData.wetExempt || m.userData.dryColor || this.wetMats.includes(m)) continue;
+        m.userData.dryColor = m.color.clone();
+        m.userData.dryRough = m.roughness;
+        m.userData.dryEnv = m.envMapIntensity;
+        this.wetMats.push(m);
+      }
+    });
+  }
+
+  applyWetness(w) {
+    for (const m of this.wetMats) {
+      m.color.copy(m.userData.dryColor).multiplyScalar(1 - 0.32 * w);
+      m.roughness = m.userData.dryRough * (1 - 0.55 * w);
+      m.envMapIntensity = m.userData.dryEnv * (1 + 1.6 * w);
+    }
   }
 
   // Terrain layer weights [grass, sand, rock, snow] (shared by mesh + grass field).
@@ -771,6 +826,11 @@ export class World {
     this.stars.renderOrder = -900;
     scene.add(this.stars);
 
+    // --- rain curtain: rides the camera, drawn from the front of a big pool
+    this.rainFx = createRain();
+    this.rainFx.points.renderOrder = 8; // over foliage, under HUD sprites/labels
+    scene.add(this.rainFx.points);
+
     // --- sun disc (bright enough to bloom; drives the god rays)
     this.sunDisc = new THREE.Mesh(
       new THREE.SphereGeometry(16, 24, 16),
@@ -952,6 +1012,14 @@ export class World {
       this.zenith.copy(PAL.night.z).lerp(PAL.dusk.z, t);
       this.horizon.copy(PAL.night.h).lerp(PAL.dusk.h, t);
     }
+    // Rain + wetness. Intensity follows the squall schedule (damped so a
+    // squall builds and fades instead of snapping); wet ground keeps a long
+    // tail after the rain stops, about 100 s to dry.
+    const rainTarget = this.rainSetting * this.rainLevelAt(this.clock);
+    this.rain = THREE.MathUtils.damp(this.rain, rainTarget, 2.2, dt);
+    if (this.rain < 0.004) this.rain = 0;
+    this.wet = Math.max(this.rain, this.wet - dt / 105);
+
     if (this.weather === 1) {
       this.horizon.lerp(STORM_HORIZON, day * 0.40);
       this.zenith.lerp(STORM_ZENITH, day * 0.42);
@@ -959,6 +1027,13 @@ export class World {
     } else if (this.weather === 2) {
       this.horizon.lerp(AMBER_HORIZON, day * 0.32);
       this.sun.color.lerp(AMBER_HORIZON, day * 0.24);
+    }
+    // A downpour greys the sky even on a map whose weather is clear.
+    if (this.rain > 0.02) {
+      const wash = Math.min(0.42, this.rain * 0.46) * Math.max(0.35, day);
+      this.horizon.lerp(STORM_HORIZON, wash);
+      this.zenith.lerp(STORM_ZENITH, wash);
+      this.sun.intensity *= 1 - 0.32 * this.rain;
     }
     this.fog.color.copy(this.horizon);
 
@@ -1023,9 +1098,22 @@ export class World {
     wu.uHorizon.value.copy(this.horizon);
     wu.uDay.value = Math.max(day, 0.25 * smoothstep(-0.05, 0.15, moonElev));
 
-    // Wind time + distance fog that thickens at night.
+    // Wind time + distance fog that thickens at night (and in the rain).
     this.shared.time.value = this.clock;
-    this.fog.density = (0.0022 + (this.weather === 1 ? 0.0014 : 0) + 0.003 * (1 - day)) * this.fogStrength;
+    this.fog.density = (0.0022 + (this.weather === 1 ? 0.0014 : 0)
+      + 0.0012 * this.rain + 0.003 * (1 - day)) * this.fogStrength;
+
+    // Rain curtain rides the camera and slants with the wind. A floor slab
+    // overhead counts as a roof: the curtain thins out indoors (damped, so
+    // walking through a doorway does not switch the rain on and off).
+    const windX = Math.sin(this.clock * 0.13) * 0.7;
+    const windZ = Math.cos(this.clock * 0.11) * 0.7;
+    const roof = this.buildings?.ceilingAt?.(camera.position.x, camera.position.z, camera.position.y);
+    const sheltered = Number.isFinite(roof) ? 1 : 0;
+    this.shelter = THREE.MathUtils.damp(this.shelter, sheltered, 7, dt);
+    this.rainFx.update(dt, camera.position, this.rain * (1 - 0.92 * this.shelter), windX, windZ);
+    this.terrainMat.userData.uniforms.uRain.value = this.wet;
+    if (this.wetMats) this.applyWetness(this.wet);
 
   }
 }

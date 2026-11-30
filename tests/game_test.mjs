@@ -183,6 +183,38 @@ for (const [width, height] of [[1919, 1079], [720, 1281]]) {
   check(dist[0] <= ideal + 0.01,
     `After walking the line the pool still covers the closest torches (farthest ${dist[0].toFixed(1)} m, ideal ${ideal.toFixed(1)} m)`);
 }
+// Rain scheduling: bounded, comes in bursts, and storm maps keep a drizzle
+// floor between squalls while clear maps do not.
+{
+  configureMap(20261127);
+  const w = new World(20261127);
+  check(w.squalls.length > 4 && w.squalls.every((s, i) => i === 0 || s.start > w.squalls[i - 1].start),
+    'Squalls are scheduled ahead of time and in order');
+  let bad = 0, wet = 0, dry = 0;
+  for (let t = 0; t < 3600; t += 0.5) {
+    const v = w.rainLevelAt(t);
+    if (!(v >= 0 && v <= 1)) bad++;
+    if (v < 0.02) dry++; else wet++;
+  }
+  check(bad === 0 && wet > 300 && dry > 2000,
+    `Rain arrives in bursts: ${wet} raining samples, ${dry} dry out of 7200`);
+  const sq = w.squalls[0];
+  check(w.rainLevelAt(sq.start - 5) < 0.02, 'A squall has not started before its window');
+  check(w.rainLevelAt(sq.start + sq.len / 2) > 0.3, 'A squall is raining inside its window');
+  check(w.rainLevelAt(sq.start + sq.len + 30) < 0.02, 'A squall ends and leaves');
+  let storm = null, clear = null;
+  for (let seed = 1; seed < 60 && (!storm || !clear); seed++) {
+    configureMap(seed);
+    const cand = new World(seed);
+    if (cand.weather === 1 && !storm) storm = cand;
+    else if (cand.weather === 0 && !clear) clear = cand;
+  }
+  if (storm && clear) {
+    const before = (x) => x.squalls.length ? x.squalls[0].start - 10 : 5;
+    check(storm.rainLevelAt(before(storm)) > 0.1 && clear.rainLevelAt(before(clear)) < 0.02,
+      'Storm maps drizzle between squalls, clear maps stay dry');
+  }
+}
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
 check(ids.length === new Set(ids).size, 'No duplicate UI element IDs');

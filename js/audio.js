@@ -134,6 +134,32 @@ export class AudioEngine {
     lfo2Amt.gain.value = 0.08;
     lfo2.connect(lfo2Amt).connect(this.windGain.gain);
     lfo2.start();
+
+    // --- rain: the shared noise buffer with its low end cut away, so the
+    // sheet reads as hiss rather than wind. The gain is driven from the
+    // world's rain level (setRain); the modulation lives on the filter so a
+    // dry world stays silent instead of breathing a phantom drizzle.
+    this.rainGain = ctx.createGain();
+    this.rainGain.gain.value = 0;
+    const rainSrc = ctx.createBufferSource();
+    rainSrc.buffer = this.noise;
+    rainSrc.loop = true;
+    const rainCut = ctx.createBiquadFilter();
+    rainCut.type = 'highpass';
+    rainCut.frequency.value = 900;
+    this.rainCut = rainCut;
+    this.rainTop = ctx.createBiquadFilter();
+    this.rainTop.type = 'lowpass';
+    this.rainTop.frequency.value = 6500;
+    rainSrc.connect(rainCut).connect(this.rainTop).connect(this.rainGain).connect(this.ambBus);
+    rainSrc.start();
+    const rainLfo = ctx.createOscillator();
+    rainLfo.frequency.value = 0.19;
+    const rainLfoAmt = ctx.createGain();
+    rainLfoAmt.gain.value = 2200;
+    rainLfo.connect(rainLfoAmt).connect(this.rainTop.frequency);
+    rainLfo.start();
+
     this.ctx = ctx; // set only after everything initialized cleanly
   }
 
@@ -142,11 +168,25 @@ export class AudioEngine {
     if (this.ctx && this.windGain) this.windGain.gain.value = 0.16 + 0.12 * day;
   }
 
+  // Rain level, straight from World.rain. Ramped because the world damps it
+  // too: a squall should swell in, not switch on.
+  setRain(level) {
+    this.rainL = level;
+    if (!this.ctx || !this.rainGain) return;
+    const now = this.ctx.currentTime;
+    const target = level <= 0.02 ? 0 : 0.14 + 0.3 * level;
+    this.rainGain.gain.cancelScheduledValues(now);
+    this.rainGain.gain.linearRampToValueAtTime(target, now + 0.15);
+    // heavier rain loses more of the top end (the classic wash)
+    this.rainCut.frequency.setTargetAtTime(700 + 1400 * (1 - level), now, 0.2);
+  }
+
   // Called every frame; schedules sparse ambient chirps.
   ambience(dt) {
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
-    if (this.day > 0.4 && now >= this.nextBird) {
+    const rain = this.rainL || 0;
+    if (this.day > 0.4 && now >= this.nextBird && rain < 0.3) {
       this.bird();
       this.nextBird = now + 2 + Math.random() * 6;
     }
@@ -154,10 +194,29 @@ export class AudioEngine {
       if (this.nextHowl) this.howl();
       this.nextHowl = now + 14 + Math.random() * 22;
     }
-    if (this.day < 0.3 && now >= this.nextCricket) {
+    if (this.day < 0.3 && now >= this.nextCricket && rain < 0.4) {
       this.cricket();
       this.nextCricket = now + 0.3 + Math.random() * 1.2;
     }
+    // Individual drops and drips: the loop is a wash, these are the shapes
+    // the ear reads as rain. Denser and louder the harder it falls.
+    if (rain > 0.08 && now >= (this.nextDrip || 0)) {
+      this.drip();
+      this.nextDrip = now + 0.05 + Math.random() * (0.42 - 0.34 * rain);
+    }
+  }
+
+  drip() {
+    const r = this.rainL;
+    this.noiseHit({
+      dur: 0.04 + Math.random() * 0.08,
+      vol: 0.03 + 0.11 * r,
+      freq: 900 + Math.random() * 3200,
+      freqEnd: 300 + Math.random() * 900,
+      q: 0.9,
+      pan: Math.random() * 1.6 - 0.8,
+      bus: this.ambBus
+    });
   }
 
   bird() {

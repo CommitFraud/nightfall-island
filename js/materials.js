@@ -12,8 +12,13 @@ export function createTerrainMaterial(tex, waterLevel) {
     tSnow: { value: tex.snow.map }, tSnowN: { value: tex.snow.normalMap },
     tPaving: { value: tex.flagstones.map }, tPavingN: { value: tex.flagstones.normalMap },
     uWater: { value: waterLevel },
-    uNormalStrength: { value: 1.0 }
+    uNormalStrength: { value: 1.0 },
+    // 0..1 ground wetness, driven from World.wet (js/world.js).
+    uRain: { value: 0 }
   };
+  // The splat shader owns roughness, so wetness for the terrain runs through
+  // uRain here rather than the generic material tint in applyWetness.
+  mat.userData.wetExempt = true;
   mat.userData.uniforms = uniforms;
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -37,6 +42,7 @@ export function createTerrainMaterial(tex, waterLevel) {
         uniform sampler2D tPaving, tPavingN;
         varying float vPaving;
         uniform float uWater;
+        uniform float uRain;
         uniform float uNormalStrength;
         varying vec4 vSplat;
         varying vec3 vTPos;
@@ -95,6 +101,13 @@ export function createTerrainMaterial(tex, waterLevel) {
           tRough = mix(tRough, mix(0.69, 0.5, stone.a), path);
           tDetailN = normalize(mix(tDetailN, tWN + vec3(nP.x, 0.0, nP.y) * uNormalStrength * 0.56, path));
         }
+
+        // Rain sores the ground darker and slick: albedo drops, roughness
+        // collapses toward a sheen that the sun/moon can pick up. The already
+        // wet sand band takes less of it, since it started out dark.
+        float rainW = uRain * (1.0 - 0.35 * wet);
+        albedo *= 1.0 - 0.3 * rainW;
+        tRough = mix(tRough, 0.2, rainW * 0.85);
 
         diffuseColor.rgb *= albedo;
       `)

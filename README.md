@@ -164,6 +164,11 @@ fringing — strength under Settings › Display › Cinematic grading).
 - **Day/night cycle** — sun colour warms toward the horizon, and sky, fog,
   lights and the environment map follow. At night you raise a lantern
   (flickering light plus a soft volumetric beam).
+- **Weather** — every map is seeded into a clear, storm or amber world, and
+  scheduled rain squalls roll through on top of that. Rain falls in bursts,
+  darkens and slickens every surface (the ground keeps a wet tail for about
+  100 seconds after it stops), thins out under a roof, and comes with a rain
+  sheet plus individual drips in the soundscape.
 - **Post-processing** — MSAA, SSAO, bloom, god rays, ACES/AgX tone mapping.
 - **Minimap** shows walls, gates and remaining window boards.
 - **Procedural audio** — wind, birds by day, crickets by night, footsteps
@@ -178,7 +183,7 @@ visible behind the panel, and they're saved in `localStorage`.
 | Tab | Options |
 | --- | --- |
 | Gameplay | Difficulty, aiming sensitivity, auto-reload, weapon flashlight, damage numbers, hitmarkers |
-| Graphics | Quality preset (Low / Medium / High / Ultra / Custom), render resolution, MSAA, shadow quality, SSAO, bloom, god rays, cloud quality, grass density, grass draw distance, texture filtering, normal-map detail |
+| Graphics | Quality preset (Low / Medium / High / Ultra / Custom), render resolution, MSAA, shadow quality, SSAO, bloom, god rays, cloud quality, rain & wet ground, grass density, grass draw distance, texture filtering, normal-map detail |
 | Display | Field of view, brightness, tone mapping, fog intensity, minimap zoom, show minimap / coin counter / crosshair / FPS |
 | Controls | Mouse sensitivity, invert Y, head bob, always run |
 | Audio | Master, ambience and effects volume, mute |
@@ -272,6 +277,7 @@ index.html         page, HUD, menu markup, three.js import map
 css/style.css      HUD + menu styling
 js/main.js         renderer, post-processing, menu/pause, input, game loop
 js/post.js         height fog (valley mist) + cinematic colour-grade pass
+js/rain.js         rain curtain (camera-locked streak points)
 js/zombiebody.js   sculpted zombie parts: lofted torso/limbs, skull head, hands
 js/game.js         rounds, points, health, buy stations, perks, power-ups
 js/layout.js       compound/gate/window/station layout + wall geometry helpers

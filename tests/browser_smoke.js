@@ -59,6 +59,40 @@
         api.world.freezeTime = frozen;
         api.world.timeOfDay = tod;
       }
+      // Rain: run the clock into a squall and confirm the curtain, the wet
+      // sheen on timber, and the dry-off afterwards all follow the schedule.
+      {
+        const w = api.world, base = api.director.base;
+        const savedClock = w.clock, savedSqualls = w.squalls, savedWeather = w.weather;
+        const tod = w.timeOfDay, frozen = w.freezeTime;
+        w.freezeTime = true;
+        const sq = w.squalls[0];
+        w.clock = sq.start + sq.len * 0.5;
+        for (let i = 0; i < 120; i++) step();
+        check(w.rain > 0.25, `Rain swells inside a squall (got ${w.rain.toFixed(2)})`);
+        check(w.rainFx.points.visible && w.rainFx.points.geometry.drawRange.count > 1000,
+          'The rain curtain is drawn during a squall');
+        check(w.wet > 0.2, 'The ground turns wet while it rains');
+        const bark = base.mats.bark;
+        check(bark.userData.dryRough !== undefined && bark.roughness < bark.userData.dryRough - 0.1,
+          'Timber goes slick under rain');
+        check(w.terrainMat.userData.uniforms.uRain.value > 0.2, 'The terrain shader gets the wetness term');
+        // Dry-down: with the schedule cleared and no storm floor, the curtain
+        // must stop while the ground keeps a long wet tail.
+        const soaked = w.wet;
+        w.squalls = [];
+        w.weather = 0;
+        w.clock = sq.start + sq.len + 60;
+        for (let i = 0; i < 260; i++) step();
+        check(w.rain < 0.02 && !w.rainFx.points.visible, 'Rain stops once the squall ends');
+        check(w.wet < soaked && w.wet > 0.2,
+          `Wet ground lingers after the rain (from ${soaked.toFixed(2)} to ${w.wet.toFixed(2)})`);
+        w.squalls = savedSqualls;
+        w.weather = savedWeather;
+        api.world.clock = savedClock;
+        api.world.freezeTime = frozen;
+        api.world.timeOfDay = tod;
+      }
       const standing = api.camera.position.y;
       press(1); step(0.24);
       check(api.player.crouched && api.camera.position.y < standing - 0.4, 'B did not lower the player into crouch');
