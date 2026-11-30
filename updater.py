@@ -16,7 +16,7 @@ import zipfile
 # The only files an update may write. update.json, start.bat and worlds/ are
 # never touched.
 ALLOWED = re.compile(r"(index\.html|VERSION|server\.py|updater\.py|serve\.ps1|HOW TO PLAY\.txt|README\.md"
-                     r"|PUBLISHING\.txt|render\.yaml|manifest\.webmanifest|service-worker\.js|icon-(192|512)\.png"
+                     r"|PUBLISHING\.txt|render\.yaml|manifest\.webmanifest|service-worker\.js|icon-(192|512)\.png|nightfall-island-logo\.png"
                      r"|css/[A-Za-z0-9_\-]+\.css|js/[A-Za-z0-9_\-]+\.js)")
 MAX_ZIP = 20 * 1024 * 1024
 MAX_UNPACKED = 40 * 1024 * 1024

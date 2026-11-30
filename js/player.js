@@ -71,11 +71,11 @@ export class Player {
     this.buildLantern(camera);
   }
 
-  look(dx, dy) {
+  look(dx, dy, sensitivity = this.sensitivity, invertY = this.invertY) {
     if (!this.alive) return;
-    const k = 0.0022 * this.sensitivity * this.lookScale;
+    const k = 0.0022 * sensitivity * this.lookScale;
     this.yaw -= dx * k;
-    this.pitch -= dy * k * (this.invertY ? -1 : 1);
+    this.pitch -= dy * k * (invertY ? -1 : 1);
     this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch));
     this.swayX += dx * 0.00025;
     this.swayY += dy * 0.00025;
@@ -171,7 +171,7 @@ export class Player {
     this.pitch = pitch;
   }
 
-  update(dt, keys, day = 1, touch = null) {
+  update(dt, keys, day = 1, motion = null) {
     const cam = this.camera;
     if (!this.alive) keys = new Set();
     this.shake = Math.max(0, this.shake - dt * 1.5);
@@ -188,12 +188,12 @@ export class Player {
     if (this._dir.lengthSq() > 1e-6) this._dir.normalize();
     this._right.crossVectors(this._dir, UP);
 
-    const f = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) - (touch?.y || 0);
-    const s = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) + (touch?.x || 0);
+    const f = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) - (motion?.y || 0);
+    const s = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) + (motion?.x || 0);
     const shift = keys.has('ShiftLeft') || keys.has('ShiftRight');
     // Sprint: forward only, not while aiming, limited by stamina.
     this.sprintBlock = Math.max(0, this.sprintBlock - dt);
-    const wantsRun = (this.alwaysRun ? !shift : shift || touch?.held.has('sprint')) && f > 0;
+    const wantsRun = (motion ? motion.sprint : this.alwaysRun ? !shift : shift) && f > 0;
     const running = wantsRun && !this.aiming && this.sprintBlock <= 0 && !this.exhausted && !this.swimming;
     this.running = running;
     if (running && this.planarSpeed > 1) {
@@ -244,7 +244,7 @@ export class Player {
     const terrainY = this.world.getHeight(this.pos.x, this.pos.z);
     const groundY = Math.max(terrainY, FLOAT_Y);
     this.swimming = terrainY < FLOAT_Y;
-    if ((keys.has('Space') || touch?.jumpQueued || touch?.held.has('jump')) && this.grounded) this.velY = this.swimming ? 4 : JUMP_IMPULSE;
+    if ((keys.has('Space') || motion?.jump) && this.grounded) this.velY = this.swimming ? 4 : JUMP_IMPULSE;
     this.velY -= GRAVITY * dt;
     this.pos.y += this.velY * dt;
     if (this.pos.y <= groundY) {

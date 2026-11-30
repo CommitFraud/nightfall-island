@@ -11,7 +11,7 @@ from updater import current_version, version_key
 ROOT = Path(__file__).resolve().parent
 FILES = ["index.html", "VERSION", "update.json", "server.py", "updater.py", "serve.ps1",
          "start.bat", "HOW TO PLAY.txt", "README.md", "PUBLISHING.txt", "render.yaml",
-         "manifest.webmanifest", "service-worker.js", "icon-192.png", "icon-512.png"]
+         "manifest.webmanifest", "service-worker.js", "icon-192.png", "icon-512.png", "nightfall-island-logo.png"]
 
 
 def main():
@@ -22,7 +22,7 @@ def main():
     (ROOT / "VERSION").write_text(version + "\n", encoding="ascii")
     paths = sorted(p.relative_to(ROOT).as_posix() for pattern in ("js/*.js", "css/*.css")
                    for p in ROOT.glob(pattern) if p.name != "offline-assets.js")
-    assets = ["./", "manifest.webmanifest", "icon-192.png", "icon-512.png", *paths]
+    assets = ["./", "manifest.webmanifest", "icon-192.png", "icon-512.png", "nightfall-island-logo.png", *paths]
     fingerprint = hashlib.sha256()
     for name in ["service-worker.js", *assets]:
         fingerprint.update(name.encode("utf-8"))

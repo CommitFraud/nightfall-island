@@ -31,8 +31,9 @@ INTERNET MULTIPLAYER
   2. In Render, create a Blueprint from the repository. The included
      render.yaml sets up one free Python web service with HTTPS and
      WebSocket support.
-  3. Put the HTTPS service URL into online-site.json on the GitHub Pages
-     branch, so the existing homepage links to the hosted game. Share the
+  3. The GitHub Pages homepage links directly to the hosted game. If the
+     service URL changes, update the Play Nightfall Island link in index.html.
+     Share the
      Render HTTPS URL with players. They can select Install game
      to add the game to their phone or PC, or play directly in the browser.
      Open Multiplayer and choose Host game. Share the room link or the

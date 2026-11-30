@@ -11,7 +11,7 @@ import { Settings } from './settings.js';
 import { AudioEngine } from './audio.js';
 import { createGodRaysPass } from './godrays.js';
 import { Effects } from './effects.js';
-import { WeaponSystem, WEAPONS } from './weapons.js';
+import { WeaponSystem, WEAPONS, rayWorld } from './weapons.js';
 import { ZombieManager } from './zombies.js';
 import { Game } from './game.js';
 import { Profile, LOADOUTS, dailyInfo } from './progression.js';
@@ -20,6 +20,7 @@ import { Multiplayer } from './multiplayer.js';
 import { Lobby } from './lobby.js';
 import { ControllerHandler } from './controller_support.js';
 import { TouchControls } from './touch.js';
+import { ControllerMenu, INPUT_NAMES, showControlGuide } from './control_menu.js';
 
 installHeightFog(); // must run before any material compiles
 
@@ -271,8 +272,7 @@ function openChat() {
   chatInput.value = '';
   keys.clear();
   touch.clear();
-  weapons.trigger = false;
-  weapons.ads = false;
+  weapons.trigger = weapons.triggerPressed = weapons.ads = false;
   chatInput.focus();
 }
 function closeChat() {
@@ -304,6 +304,10 @@ function showPage(name) {
   for (const [k, el] of Object.entries(pages)) el.hidden = k !== name;
   menu.classList.toggle('settings-open', name === 'settings');
   if (name === 'settings') settings.refreshLive();
+  if (name === 'controls') {
+    guideMode = inputMode;
+    refreshControlGuide();
+  }
   if (name === 'main') { refreshMain(); lobby.refreshMain(); }
   if (name === 'loadout') renderLoadouts();
   if (name === 'main' || name === 'gameover') backPage = name;
@@ -314,8 +318,7 @@ function openMenu() {
   game.trackProgress();
   $('scope').classList.remove('on');
   paused = true;
-  weapons.trigger = false;
-  weapons.ads = false;
+  weapons.trigger = weapons.triggerPressed = weapons.ads = false;
   closeChat();
   touch.clear();
   menu.classList.remove('hidden');
@@ -348,9 +351,8 @@ function closeMenu() {
 
 function requestPlay(event) {
   audio.start();
-  if (event?.pointerType) touchMode = event.pointerType !== 'mouse';
-  applyResolution();
-  if (touchMode) { closeMenu(); return; }
+  if (event?.pointerType) recordInput(event.pointerType === 'mouse' ? 'mouse' : 'touch');
+  if (inputMode !== 'mouse') { closeMenu(); return; }
   const dom = renderer.domElement;
   try {
     const p = dom.requestPointerLock();
@@ -392,8 +394,9 @@ game.onGameOver = (stats) => {
 };
 
 document.addEventListener('pointerlockchange', () => {
+  if (inputMode !== 'mouse') return;
   if (document.pointerLockElement === renderer.domElement) closeMenu();
-  else openMenu();
+  else if (!paused) openMenu();
 });
 document.addEventListener('pointerlockerror', () => {
   $('lockMsg').textContent = 'Couldn’t capture the mouse (browsers block it briefly after Esc) — click again.';
@@ -438,13 +441,21 @@ window.game.unpause = () => closeMenu(); // play without pointer lock (debugging
 
 // --- input ---------------------------------------------------------------
 const keys = new Set();
+const noKeys = new Set();
+let recentInput = touchMode ? 'touch' : 'mouse';
+let inputMode = recentInput;
+let guideMode = recentInput;
+let lastControllerSignature = '';
 const staging = () => net.connected && !net.session?.started;
 const playing = () => !paused && !staging() && game.state === 'playing';
 const canAct = () => playing() && chatForm.hidden && !game.downed;
+const controllerMenu = new ControllerMenu($('gamepadKeyboard'));
 const touch = new TouchControls($('touchControls'), {
   pause: openMenu,
   chat: openChat,
-  look: (x, y) => { if (canAct()) player.look(x * 2, y * 2); },
+  look: (x, y) => {
+    if (canAct()) player.look(x * 2, y * 2, settings.get('touchSensitivity') / 100, settings.get('touchInvertY'));
+  },
   fire: (held) => {
     weapons.trigger = held && canAct();
     if (weapons.trigger) weapons.triggerPressed = true;
@@ -456,14 +467,52 @@ const touch = new TouchControls($('touchControls'), {
   use: (held) => { if (held && canAct()) game.interact(); }
 });
 
+function refreshControlGuide() {
+  for (const button of pages.controls.querySelectorAll('[data-guide]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.guide === guideMode));
+  }
+  showControlGuide(guideMode, controllerHandler);
+}
+
+for (const button of pages.controls.querySelectorAll('[data-guide]')) {
+  button.addEventListener('click', () => {
+    guideMode = button.dataset.guide;
+    refreshControlGuide();
+  });
+}
+
+function recordInput(mode) {
+  recentInput = mode;
+  syncInputMode();
+}
+
+function syncInputMode() {
+  const selection = settings.get('inputMode');
+  const mode = INPUT_NAMES[selection] ? selection : recentInput;
+  if (mode === inputMode) return;
+  inputMode = mode;
+  touchMode = mode === 'touch';
+  keys.clear();
+  touch.clear();
+  weapons.trigger = weapons.triggerPressed = weapons.ads = false;
+  if (mode !== 'mouse' && document.pointerLockElement === renderer.domElement) document.exitPointerLock();
+  guideMode = mode;
+  refreshControlGuide();
+  applyResolution();
+  refreshInput();
+}
+
 function refreshInput() {
   document.body.classList.toggle('touch-mode', touchMode);
+  document.body.classList.toggle('controller-mode', inputMode === 'controller');
+  settings.showInput(inputMode);
   touch.root.hidden = !touchMode || paused;
   touch.root.classList.toggle('waiting', staging());
   $('waitingForHost').hidden = !staging() || paused;
   touch.root.querySelector('[data-touch="chat"]').hidden = !net.connected;
 }
 window.addEventListener('keydown', (e) => {
+  if (paused && !['Escape', 'Tab', 'Enter', 'Space'].includes(e.code) && !e.target.matches?.('input, select, textarea')) recordInput('mouse');
   if (paused) {
     if (e.code === 'Escape' && (pages.settings.hidden === false || pages.controls.hidden === false)) showPage(backPage);
     return;
@@ -471,6 +520,10 @@ window.addEventListener('keydown', (e) => {
   if (net.connected && (e.code === 'KeyT' || e.code === 'Enter')) {
     e.preventDefault();
     openChat();
+    return;
+  }
+  if (inputMode !== 'mouse') {
+    if (e.code === 'Escape') openMenu();
     return;
   }
   if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
@@ -488,8 +541,17 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 window.addEventListener('blur', () => { keys.clear(); touch.clear(); weapons.trigger = weapons.ads = false; });
 
+document.addEventListener('pointerdown', (e) => {
+  if (!paused && e.target === renderer.domElement && e.pointerType === 'mouse' && inputMode !== 'mouse' && settings.get('inputMode') === 'auto') {
+    recordInput('mouse');
+    openMenu();
+    requestPlay(e);
+    return;
+  }
+  if (paused || e.pointerType !== 'mouse') recordInput(e.pointerType === 'mouse' ? 'mouse' : 'touch');
+}, { capture: true });
 document.addEventListener('mousedown', (e) => {
-  if (touchMode || !canAct()) return;
+  if (inputMode !== 'mouse' || !canAct()) return;
   if (e.button === 0) { weapons.trigger = true; weapons.triggerPressed = true; }
   if (e.button === 2) weapons.ads = true;
 });
@@ -499,7 +561,7 @@ document.addEventListener('mouseup', (e) => {
 });
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('wheel', (e) => {
-  if (playing()) weapons.cycle(e.deltaY > 0 ? 1 : -1);
+  if (inputMode === 'mouse' && canAct()) weapons.cycle(e.deltaY > 0 ? 1 : -1);
 }, { passive: true });
 
 window.addEventListener('resize', () => {
@@ -513,6 +575,7 @@ const clock = new THREE.Clock();
 const camDir = new THREE.Vector3();
 const vmGround = new THREE.Color();
 const sunNDC = new THREE.Vector3();
+const sightOrigin = new THREE.Vector3();
 
 openMenu();
 $('loading').classList.add('done');
@@ -544,32 +607,31 @@ function frame(realDt, render = true) {
   // Loaded while the window had no size (minimised / hidden): fix the
   // projection as soon as there is one, or the view stays blank.
   if (!Number.isFinite(camera.aspect) && window.innerHeight > 0) window.dispatchEvent(new Event('resize'));
+  controllerHandler.update(settings.get('padDeadZone') / 100);
+  if (controllerHandler.active && document.hasFocus() && !touch.releases.size) recordInput('controller');
+  if (!controllerHandler.pad && recentInput === 'controller') recentInput = matchMedia('(pointer: coarse)').matches ? 'touch' : 'mouse';
+  syncInputMode();
+  const controllerSignature = controllerHandler.seen
+    ? `${controllerHandler.seen.id}|${controllerHandler.seen.mapping}` : '';
+  if (!pages.controls.hidden && guideMode === 'controller' && controllerSignature !== lastControllerSignature) refreshControlGuide();
+  lastControllerSignature = controllerSignature;
+  player.lookScale = THREE.MathUtils.lerp(1, adsSensitivity, weapons.adsT);
+  const padMotion = inputMode === 'controller' && document.hasFocus() ? handleControllerInput(realDt) : null;
   // a shared world can't be paused: only your own controls stop
   const waiting = staging();
   const dt = waiting || (paused && !net.connected) ? 0 : realDt;
   if (paused || waiting || game.downed) keys.clear();
 
-  // Update controller state
-  controllerHandler.update();
-  
-  // Update controller status display
-  updateControllerStatus(controllerHandler);
-  
   // Title screen: slow pan until the first Play.
   if (!started) player.yaw += realDt * 0.04;
 
   // Aiming slows you down and lowers mouse speed.
   player.moveScale = 1 - weapons.adsT * 0.35;
-  player.lookScale = THREE.MathUtils.lerp(1, adsSensitivity, weapons.adsT);
 
   if (game.downed) player.moveScale = 0;
-  player.update(dt, keys, world.day, touchMode && canAct() ? touch : null);
+  const motion = canAct() ? (touchMode ? touch : padMotion) : null;
+  player.update(dt, inputMode === 'mouse' && canAct() ? keys : noKeys, world.day, motion);
   touch.jumpQueued = false;
-  
-  // Handle controller input
-  if (controllerHandler.isConnected() && !touchMode && canAct()) {
-    handleControllerInput(controllerHandler, keys, weapons);
-  }
   const before = net.connected ? world.coins.map((c) => c.id) : null;
   const collectedNow = world.update(dt, player.pos, camera, !waiting);
   if (before && collectedNow) {
@@ -580,7 +642,8 @@ function frame(realDt, render = true) {
     audio.coin();
     game.addPoints(250);
   }
-  game.useHeld = canAct() && (keys.has('KeyE') || keys.has('KeyF') || touch.held.has('use'));
+  game.useHeld = canAct() && (inputMode === 'mouse' ? keys.has('KeyE') || keys.has('KeyF')
+    : touchMode ? touch.held.has('use') : !!padMotion?.use);
   if (!waiting) game.update(dt);
   weapons.setLighting({
     sunDir: world.sun.position.clone().sub(world.sunTarget.position).normalize(),
@@ -593,6 +656,20 @@ function frame(realDt, render = true) {
     env: scene.environment,
     night: 1 - world.day
   });
+  if (touchMode) {
+    weapons.ads = canAct() && touch.held.has('aim');
+    const range = weapons.def?.range;
+    let autoShot = false;
+    if (weapons.ads && settings.get('touchAutoFire') && weapons.adsT >= 0.65 &&
+        range && weapons.state === 'idle' && weapons.current?.mag > 0) {
+      camera.getWorldPosition(sightOrigin);
+      camera.getWorldDirection(camDir);
+      const obstacle = rayWorld(world, sightOrigin, camDir, range);
+      autoShot = !!zombies.raycast(sightOrigin, camDir, obstacle);
+    }
+    weapons.trigger = canAct() && (touch.held.has('fire') || autoShot);
+    if (autoShot) weapons.triggerPressed = true;
+  }
   weapons.update(dt, { enabled: canAct() }, 1 - world.day);
   net.update(realDt);
   $('scope').classList.toggle('on', !!weapons.scoped && !paused && game.state === 'playing');
@@ -634,116 +711,43 @@ function frame(realDt, render = true) {
   if (render) composer.render();
 }
 
-// Handle controller input
-function handleControllerInput(controller, keys, weapons) {
-  // Get analog stick values for movement
-  const moveX = controller.getAxis('left_stick_x');
-  const moveY = controller.getAxis('left_stick_y');
-  
-  // Get right stick for camera look
-  const lookX = controller.getAxis('right_stick_x');
-  const lookY = controller.getAxis('right_stick_y');
-  
-  // Handle shooting (A button)
-  if (controller.getButton('a')) {
-    weapons.trigger = true;
-    weapons.triggerPressed = true;
-  } else {
-    weapons.trigger = false;
+function handleControllerInput(dt) {
+  const pad = controllerHandler;
+  if (!pad.pad) {
+    weapons.trigger = weapons.ads = false;
+    return null;
   }
-  
-  // Handle reload (B button)
-  if (controller.getButton('b')) {
-    weapons.reload();
+  if (pad.pressed('menu') && !controllerMenu.dialog.open) {
+    if (!paused) openMenu();
+    else if (!pages.main.hidden && !$('btnPlay').hidden && !$('btnPlay').disabled) $('btnPlay').click();
+    else if (!pages.gameover.hidden) $('btnAgain').click();
+    return null;
   }
-  
-  // Handle other actions based on button presses
-  if (controller.getButton('x')) {
-    // Use item (equivalent to E/F keys)
-    keys.add('KeyE');
-  } else {
-    keys.delete('KeyE');
+  if (paused || !chatForm.hidden || controllerMenu.dialog.open) {
+    const scope = chatForm.hidden ? menu : chatForm;
+    controllerMenu.update(pad, scope, () => {
+      if (!chatForm.hidden) closeChat();
+      else if (!pages.main.hidden) return;
+      else if (!pages.settings.hidden) showPage(backPage);
+      else showPage('main');
+    });
+    return null;
   }
-  
-  if (controller.getButton('y')) {
-    // Throw grenade (equivalent to Q key)
-    weapons.melee();
-  }
-  
-  // Handle movement with controller sticks
-  if (Math.abs(moveX) > controller.deadZone || Math.abs(moveY) > controller.deadZone) {
-    // Apply movement to player using the existing key-based movement logic
-    // We'll simulate key presses for movement
-    if (moveY > controller.deadZone) {
-      keys.add('KeyW');
-      keys.delete('KeyS');
-    } else if (moveY < -controller.deadZone) {
-      keys.add('KeyS');
-      keys.delete('KeyW');
-    } else {
-      keys.delete('KeyW');
-      keys.delete('KeyS');
-    }
-    
-    if (moveX > controller.deadZone) {
-      keys.add('KeyD');
-      keys.delete('KeyA');
-    } else if (moveX < -controller.deadZone) {
-      keys.add('KeyA');
-      keys.delete('KeyD');
-    } else {
-      keys.delete('KeyA');
-      keys.delete('KeyD');
-    }
-  } else {
-    // Clear movement keys if sticks are not active
-    keys.delete('KeyW');
-    keys.delete('KeyS');
-    keys.delete('KeyA');
-    keys.delete('KeyD');
-  }
-  
-  // Handle camera look with right stick
-  if (Math.abs(lookX) > controller.deadZone || Math.abs(lookY) > controller.deadZone) {
-    // Apply camera rotation through mouse movement simulation
-    // This is a simplified approach - in a real implementation, we'd need to
-    // integrate with the camera rotation system
-  }
-  
-  // Handle weapon switching with D-pad
-  if (controller.getButton('dpad_left')) {
-    weapons.cycle(-1);
-  }
-  if (controller.getButton('dpad_right')) {
-    weapons.cycle(1);
-  }
-  
-  // Handle aiming (right bumper) - equivalent to right mouse button
-  if (controller.getButton('rb')) {
-    weapons.ads = true;
-  } else {
-    weapons.ads = false;
-  }
-  
-  // Handle sprint (left bumper) - equivalent to shift key
-  if (controller.getButton('lb')) {
-    // We don't need to add keys here, as the player class handles sprinting
-    // based on the running state and key presses
-  }
-}
-
-// Update controller status display
-function updateControllerStatus(controller) {
-  const controllerStatus = document.getElementById('controller-status');
-  if (controllerStatus) {
-    if (controller.isConnected()) {
-      controllerStatus.textContent = `Controller: ${controller.getName()}`;
-      controllerStatus.style.color = 'green';
-    } else {
-      controllerStatus.textContent = 'Controller: Not connected';
-      controllerStatus.style.color = 'red';
-    }
-  }
+  if (pad.pressed('up') && net.connected) { openChat(); return null; }
+  weapons.trigger = canAct() && pad.held('fire');
+  weapons.ads = canAct() && pad.held('aim');
+  if (!canAct()) return null;
+  if (pad.pressed('fire')) weapons.triggerPressed = true;
+  if (pad.pressed('west')) weapons.reload();
+  if (pad.pressed('use')) game.interact();
+  if (pad.pressed('east') || pad.pressed('melee')) weapons.melee();
+  if (pad.pressed('north') || pad.pressed('right')) weapons.cycle(1);
+  if (pad.pressed('left')) weapons.cycle(-1);
+  const lookSpeed = 1550 * dt;
+  player.look(pad.look[0] * lookSpeed, pad.look[1] * lookSpeed,
+    settings.get('padSensitivity') / 100, settings.get('padInvertY'));
+  return { x: pad.move[0], y: pad.move[1], jump: pad.held('south'),
+    sprint: pad.held('sprint'), use: pad.held('use') };
 }
 
 export { WEAPONS };

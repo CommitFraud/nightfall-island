@@ -1,14 +1,16 @@
 self.nightfallRelease = {
-  "version": "1.5.0",
-  "revision": "5dc54aa0b691846d",
+  "version": "1.6.0",
+  "revision": "889d115bd7b9b59d",
   "assets": [
     "./",
     "manifest.webmanifest",
     "icon-192.png",
     "icon-512.png",
+    "nightfall-island-logo.png",
     "css/style.css",
     "js/audio.js",
     "js/base.js",
+    "js/control_menu.js",
     "js/controller_support.js",
     "js/controller_test.js",
     "js/coop.js",

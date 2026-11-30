@@ -219,6 +219,13 @@ players; chat with T or Enter.
 Use the left stick to move and drag the right side of the screen to look.
 The on-screen buttons cover sprint, jump, aiming, fire, reload, weapon swap,
 melee, interaction, chat and the menu. Hold **Use** to repair or revive.
+Swipe on Fire to steer while shooting. Tap Aim to toggle sights, and
+optionally enable **Auto-fire while aiming** in Settings → Controls.
+
+Xbox and PS5 controllers use the browser's standard gamepad mapping.
+Press a controller button to switch to it automatically, or select the
+input device in Settings. The Controls menu shows the detected controller
+and bindings. Use the D-pad and bottom face button to navigate menus.
 Mobile players can open the host's invite directly in a browser with WebGL 2.
 
 ## Updates

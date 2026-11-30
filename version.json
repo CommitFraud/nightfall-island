@@ -1,6 +1,6 @@
 {
-  "version": "1.5.0",
+  "version": "1.6.0",
   "url": "NightfallIsland.zip",
-  "sha256": "3b3da3d15e611a72b997a7b89a32bef6e1ee1d77dc801534a49a777ba3700667",
-  "notes": "One installable browser game for PC and mobile with automatic hosted rooms."
+  "sha256": "62014d04c48509d426180f51609152c60256e96a6d8da1329a6713c215a37b92",
+  "notes": "Touchscreen and controller improvements, direct play link, and new game branding."
 }

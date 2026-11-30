@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#101412">
   <title>Nightfall Island — Zombie Survival</title>
+  <meta property="og:image" content="https://nightfall-island.onrender.com/nightfall-island-logo.png">
+  <link rel="icon" type="image/png" href="icon-192.png">
   <script>
     if (location.hostname.endsWith('.github.io')) {
       document.documentElement.classList.add('download-page');
@@ -29,7 +31,8 @@
       padding: 24px;
       text-align: center;
     }
-    #downloadPage h1 { margin: 0 0 20px; font-size: clamp(2rem, 8vw, 3.5rem); }
+    #downloadPage h1 { margin: 0 0 20px; }
+    #downloadPage img { display: block; width: min(380px, 72vw); height: auto; max-height: 54svh; object-fit: contain; margin: auto; }
     #downloadPage a {
       padding: 14px 20px;
       border-radius: 8px;
@@ -53,25 +56,10 @@
 </head>
 <body>
   <main id="downloadPage">
-    <h1>Nightfall Island</h1>
-    <a id="playOnlineLink" hidden>Play Nightfall Island</a>
-    <p id="onlineSiteStatus">The online game site is being set up.</p>
+    <h1><img src="nightfall-island-logo.png" alt="Nightfall Island" width="1312" height="1199"></h1>
+    <a href="https://nightfall-island.onrender.com/">Play Nightfall Island</a>
+    <p>Play in your browser or choose Install game on the game site.</p>
   </main>
-  <script>
-    if (document.documentElement.classList.contains('download-page')) {
-      fetch('online-site.json', { cache: 'no-cache' }).then(async (response) => {
-        if (!response.ok) return;
-        const config = await response.json();
-        if (!config.url) return;
-        const site = new URL(config.url);
-        if (site.protocol !== 'https:' || site.username || site.password || site.origin === location.origin) return;
-        const play = document.getElementById('playOnlineLink');
-        play.href = site.href;
-        play.hidden = false;
-        document.getElementById('onlineSiteStatus').textContent = 'Play in your browser or choose Install game on the game site.';
-      }).catch(() => {});
-    }
-  </script>
   <section id="browserHandoff" class="menu" hidden>
     <div class="menu-card">
       <div class="menu-heading">Open Nightfall Island in your browser</div>
@@ -124,33 +112,32 @@
 
     <div id="fps" style="display:none">-- FPS</div>
     <div id="hint">WASD move &nbsp;·&nbsp; Click shoot &nbsp;·&nbsp; Right-click aim &nbsp;·&nbsp; R reload &nbsp;·&nbsp; E buy &nbsp;·&nbsp; Esc pause</div>
-    <div id="controller-status">Controller: Not connected</div>
     <canvas id="minimap" width="180" height="180"></canvas>
   </div>
 
   <div id="touchControls" hidden>
     <div id="touchLook" aria-hidden="true"></div>
-    <div id="touchMove" aria-hidden="true"><span></span></div>
+    <div id="touchMove" aria-hidden="true"><div class="touch-stick"><span></span></div></div>
     <div class="touch-top">
       <button type="button" data-touch="chat">Chat</button>
       <button type="button" data-touch="pause">Menu</button>
     </div>
     <div class="touch-left">
-      <button type="button" data-touch="sprint">Sprint</button>
-      <button type="button" data-touch="jump">Jump</button>
+      <button type="button" data-touch="sprint" aria-pressed="false">Sprint</button>
     </div>
     <div class="touch-actions">
       <button type="button" data-touch="use">Use</button>
       <button type="button" data-touch="switch">Swap</button>
       <button type="button" data-touch="melee">Melee</button>
       <button type="button" data-touch="reload">Reload</button>
-      <button type="button" data-touch="aim">Aim</button>
+      <button type="button" data-touch="jump">Jump</button>
+      <button type="button" data-touch="aim" aria-pressed="false">Aim</button>
       <button type="button" data-touch="fire">Fire</button>
     </div>
   </div>
 
   <div id="loading">
-    <div class="loading-title">Nightfall Island</div>
+    <img class="loading-logo" src="nightfall-island-logo.png" alt="Nightfall Island" width="1312" height="1199">
     <div class="loading-text" id="loadingText">Raising the dead…</div>
     <button id="retryGame" class="btn" type="button" onclick="location.reload()" hidden>Try again</button>
     <div class="loading-bar"><span></span></div>
@@ -158,7 +145,7 @@
 
   <div id="menu" class="menu">
     <div class="menu-card" id="menuMain">
-      <div class="menu-title">Nightfall Island</div>
+      <h1 class="menu-title"><img src="nightfall-island-logo.png" alt="Nightfall Island" width="1312" height="1199"></h1>
       <div class="menu-sub">Hold out against endless rounds of the undead.<br>Earn points, buy guns, perks and gamble on the Fortune Crate.</div>
       <div id="updateBox" class="update" hidden>
         <b id="updateText"></b>
@@ -257,33 +244,29 @@
       </div>
     </div>
 
-    <div class="menu-card" id="menuControls" hidden>
+    <div class="menu-card controls-card" id="menuControls" hidden>
       <div class="menu-head">
         <div class="menu-heading">Controls</div>
         <button id="btnBack2" class="btn small">Back</button>
       </div>
-      <table class="keys">
-        <tr><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></td><td>Move</td></tr>
-        <tr><td><kbd>Shift</kbd></td><td>Sprint</td></tr>
-        <tr><td><kbd>Space</kbd></td><td>Jump / swim up</td></tr>
-        <tr><td><kbd>Left click</kbd></td><td>Shoot (hold for automatic weapons)</td></tr>
-        <tr><td><kbd>Right click</kbd></td><td>Aim down sights</td></tr>
-        <tr><td><kbd>R</kbd></td><td>Reload</td></tr>
-        <tr><td><kbd>1</kbd> <kbd>2</kbd> / wheel</td><td>Switch weapon</td></tr>
-        <tr><td><kbd>V</kbd></td><td>Melee</td></tr>
-        <tr><td><kbd>E</kbd></td><td>Buy / open gate / take weapon</td></tr>
-        <tr><td>Hold <kbd>E</kbd></td><td>Rebuild a broken window</td></tr>
-        <tr><td><kbd>T</kbd> / <kbd>Enter</kbd></td><td>Chat (multiplayer)</td></tr>
-        <tr><td><kbd>Esc</kbd></td><td>Pause</td></tr>
-      </table>
-      <div class="tips">
-        <b>How it works:</b> every hit earns 10 points, kills 60, headshot kills 100, melee kills 130.
-        Spend them at the wall crates (guns and ammo), the glowing perk shrines, or the
-        <span style="color:#8fe3ff">Fortune Crate</span> (random weapon, marked by a light beam).
-        The Forge in the Chapel Ruins upgrades the gun in your hands. Zombies sometimes drop power-ups. Rebuild windows to slow the dead down; open gates to reach new compounds, where coins (250 points) are hidden.
+      <div class="control-tabs" role="group" aria-label="Control guide">
+        <button class="btn small" type="button" data-guide="mouse">Mouse &amp; keyboard</button>
+        <button class="btn small" type="button" data-guide="controller">Controller</button>
+        <button class="btn small" type="button" data-guide="touch">Touchscreen</button>
       </div>
+      <p id="controllerInfo" role="status" hidden></p>
+      <table class="control-table" aria-label="Control bindings"><tbody id="controlBindings"></tbody></table>
     </div>
   </div>
+  <dialog id="gamepadKeyboard" aria-label="On-screen keyboard">
+    <output aria-live="polite"></output>
+    <div class="gamepad-letters"></div>
+    <div class="gamepad-edit">
+      <button type="button" data-keyboard="space">Space</button>
+      <button type="button" data-keyboard="delete">Delete</button>
+      <button type="button" data-keyboard="done">Done</button>
+    </div>
+  </dialog>
   <script type="module">
     if (!document.documentElement.classList.contains('download-page')) import('./js/launch.js');
   </script>

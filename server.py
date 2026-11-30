@@ -40,7 +40,7 @@ STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; ch
                 ".css": "text/css; charset=utf-8", ".webmanifest": "application/manifest+json",
                 ".png": "image/png"}
 APP_FILES = {"index.html", "manifest.webmanifest", "service-worker.js",
-             "icon-192.png", "icon-512.png"}
+             "icon-192.png", "icon-512.png", "nightfall-island-logo.png"}
 WEAPON_IDS = {"pistol", "smg", "shotgun", "rifle", "dmr", "lmg", "plasma"}
 PERK_IDS = {"ironhide", "quickhands", "swift", "hollow"}
 GATE_COUNT, COIN_COUNT = 4, 12

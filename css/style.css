@@ -252,20 +252,6 @@ canvas {
   transition: opacity 0.4s;
 }
 
-#controller-status {
-  position: fixed;
-  bottom: 45px;
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 8px 14px;
-  color: #e8e8e8;
-  background: rgba(0, 0, 0, 0.5);
-  border-radius: 8px;
-  font-size: 14px;
-  white-space: nowrap;
-  transition: opacity 0.4s;
-}
-
 #minimap {
   position: fixed;
   right: 16px;
@@ -288,7 +274,7 @@ canvas {
   transition: opacity 0.6s;
 }
 #loading.done { opacity: 0; pointer-events: none; }
-.loading-title { font-size: 44px; font-weight: 700; letter-spacing: 0.04em; }
+.loading-logo { width: min(340px, 75vw); height: auto; max-height: 52svh; object-fit: contain; }
 .loading-text { color: var(--ink-dim); font-size: 15px; }
 .loading-bar {
   width: 220px; height: 4px; border-radius: 2px; overflow: hidden;
@@ -331,7 +317,8 @@ canvas {
 }
 .menu-card[hidden] { display: none; }
 
-.menu-title { font-size: 34px; font-weight: 700; letter-spacing: 0.03em; }
+.menu-title { margin: 0; }
+.menu-title img { display: block; width: min(235px, 65vw); height: auto; max-height: 29svh; object-fit: contain; margin-inline: auto; }
 .menu-sub { color: var(--ink-dim); font-size: 14px; margin-bottom: 10px; }
 .menu-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .menu-heading { font-size: 22px; font-weight: 700; }
@@ -577,14 +564,20 @@ kbd {
   border: 1px solid #ffffff70; border-radius: 10px; color: var(--ink);
   background: #161d19bb; font: 600 12px system-ui;
 }
-#touchControls button.held { background: #695226e8; border-color: var(--gold); }
-#touchControls [data-touch="fire"] { color: #ffe0b6; border-color: #ffc581; }
-#touchLook { position: absolute; inset: 0 0 0 32%; }
+#touchControls button.held, #touchControls button[aria-pressed="true"] { background: #695226e8; border-color: var(--gold); }
+#touchControls [data-touch="fire"] { grid-area: 3 / 2 / 4 / 4; color: #ffe0b6; border-color: #ffc581; }
+#touchControls [data-touch="aim"] { grid-area: 3 / 1 / 4 / 2; }
+#touchLook { position: absolute; inset: 0 0 0 43%; }
 #touchMove {
-  position: absolute; bottom: var(--bottom); left: max(var(--side), env(safe-area-inset-left));
-  width: var(--stick); aspect-ratio: 1; display: grid; place-items: center;
+  position: absolute; bottom: 0; left: 0; width: 43%; height: 52%;
+}
+.touch-stick {
+  position: absolute; display: grid; place-items: center; pointer-events: none;
+  bottom: var(--bottom); left: max(var(--side), env(safe-area-inset-left));
+  width: var(--stick); aspect-ratio: 1;
   border: 1px solid #ffffff66; border-radius: 50%; background: #10141266;
 }
+.touch-stick.active { bottom: auto; transform: translate(-50%, -50%); }
 #touchMove span { width: 38%; aspect-ratio: 1; border-radius: 50%; background: #ffffff69; pointer-events: none; }
 .touch-top, .touch-left, .touch-actions { position: absolute; display: flex; gap: 5px; }
 .touch-top { top: max(10px, env(safe-area-inset-top)); left: max(var(--side), env(safe-area-inset-left)); }
@@ -593,16 +586,32 @@ kbd {
   right: max(var(--side), env(safe-area-inset-right)); bottom: var(--bottom);
   display: grid; grid-template-columns: repeat(3, max-content);
 }
-.touch-mode :is(#hint, #controller-status, #prompt kbd) { display: none; }
+.touch-mode :is(#hint, #prompt kbd), .controller-mode :is(#hint, #prompt kbd) { display: none; }
 .touch-mode #minimap { width: clamp(62px, 15vw, 96px); top: max(10px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right)); }
 .touch-mode #pointsBox { bottom: auto; top: calc(max(10px, env(safe-area-inset-top)) + 49px); left: max(10px, env(safe-area-inset-left)); }
 .touch-mode #points, .touch-mode #ammo { font-size: 20px; }
 .touch-mode #round { left: auto; right: calc(max(10px, env(safe-area-inset-right)) + clamp(62px, 15vw, 96px) + 10px); font-size: 36px; }
-.touch-mode #ammoBox { bottom: calc(max(10px, env(safe-area-inset-bottom)) + 2 * clamp(44px, 8svh, 57px) + 10px); right: max(10px, env(safe-area-inset-right)); }
+.touch-mode #ammoBox { bottom: calc(max(10px, env(safe-area-inset-bottom)) + 3 * clamp(44px, 8svh, 57px) + 15px); right: max(10px, env(safe-area-inset-right)); }
 .touch-mode #healthBar { width: 100px; }
 .touch-mode #chatForm { bottom: auto; top: calc(max(10px, env(safe-area-inset-top)) + 49px); }
 .touch-mode #chatLog { left: 10px; bottom: calc(clamp(80px, 25svh, 124px) + 62px); max-width: 45vw; }
 .touch-mode #prompt { top: 55%; max-width: 65vw; white-space: normal; text-align: center; font-size: 12px; }
+.controls-card { width: min(550px, 92vw); max-height: 90dvh; overflow: auto; box-sizing: border-box; }
+.control-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.control-tabs button[aria-pressed="true"] { color: var(--gold); border-color: var(--gold); }
+#controllerInfo { color: var(--ink-dim); margin: 2px 0; font-size: 13px; }
+.control-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.control-table :is(th, td) { padding: 7px 8px; border-bottom: 1px solid #ffffff20; text-align: left; }
+.control-table th { color: var(--ink-dim); font-weight: 500; }
+.control-table td { color: var(--ink); }
+.controller-mode :focus { outline: 2px solid var(--gold); outline-offset: 2px; }
+.row[hidden] { display: none; }
+#gamepadKeyboard { width: min(520px, 90vw); border: 1px solid #ffffff66; border-radius: 12px; background: #111b1f; color: var(--ink); }
+#gamepadKeyboard::backdrop { background: #0009; }
+#gamepadKeyboard output { display: block; min-height: 1.4em; margin-bottom: 10px; overflow-wrap: anywhere; }
+.gamepad-letters { display: grid; grid-template-columns: repeat(8, 1fr); gap: 5px; }
+.gamepad-edit { display: flex; gap: 5px; margin-top: 8px; }
+#gamepadKeyboard button { color: inherit; background: #27322c; border: 1px solid #ffffff40; border-radius: 5px; min-height: 32px; }
 
 @media (max-width: 760px), (max-height: 650px) {
   .menu-card {
@@ -610,7 +619,6 @@ kbd {
     max-height: calc(100dvh - max(16px, env(safe-area-inset-top)) - max(16px, env(safe-area-inset-bottom)));
     overflow: auto; overscroll-behavior: contain; padding: 14px; gap: 7px;
   }
-  .menu-card .menu-title { font-size: 26px; }
   .menu-card :is(input:not([type="range"]), select) { font-size: 16px; }
   .touch-mode #round { top: 9px; }
   .touch-mode #banner .big { font-size: clamp(28px, 8vw, 48px); }

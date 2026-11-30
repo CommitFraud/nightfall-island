@@ -1,119 +1,49 @@
-// Controller support for Nightfall Island
-// Add this to the game's JavaScript code
+const BUTTONS = {
+  south: 0, east: 1, west: 2, north: 3, use: 5, aim: 6, fire: 7,
+  back: 8, menu: 9, sprint: 10, melee: 11, up: 12, down: 13, left: 14, right: 15
+};
 
-class ControllerHandler {
-    constructor() {
-        this.gamepad = null;
-        this.connected = false;
-        this.lastUpdate = 0;
-        this.deadZone = 0.1;
-        this.buttonStates = {};
-        this.axisStates = {};
-        
-        // Button mappings for Xbox/PS5 controllers
-        this.buttonMap = {
-            'a': 0,    // A button (shoot)
-            'b': 1,    // B button (reload)
-            'x': 2,    // X button (use item)
-            'y': 3,    // Y button (grenade)
-            'lb': 4,   // Left bumper
-            'rb': 5,   // Right bumper
-            'lt': 6,   // Left trigger
-            'rt': 7,   // Right trigger
-            'back': 8, // Back button
-            'start': 9, // Start button
-            'ls': 10,  // Left stick button
-            'rs': 11,  // Right stick button
-            'dpad_up': 12,
-            'dpad_down': 13,
-            'dpad_left': 14,
-            'dpad_right': 15
-        };
-        
-        // Axis mappings
-        this.axisMap = {
-            'left_stick_x': 0,
-            'left_stick_y': 1,
-            'right_stick_x': 2,
-            'right_stick_y': 3,
-            'left_trigger': 4,
-            'right_trigger': 5
-        };
-    }
-    
-    // Check for connected gamepads
-    checkGamepads() {
-        const gamepads = navigator.getGamepads ? navigator.getGamepads() : 
-                        (navigator.webkitGetGamepads ? navigator.webkitGetGamepads() : []);
-        
-        for (let i = 0; i < gamepads.length; i++) {
-            if (gamepads[i] && gamepads[i].connected) {
-                this.gamepad = gamepads[i];
-                this.connected = true;
-                return true;
-            }
-        }
-        this.connected = false;
-        this.gamepad = null;
-        return false;
-    }
-    
-    // Update controller state
-    update() {
-        if (!this.checkGamepads()) {
-            return;
-        }
-        
-        const now = performance.now();
-        if (now - this.lastUpdate < 16) { // ~60fps
-            return;
-        }
-        this.lastUpdate = now;
-        
-        // Update button states
-        for (let i = 0; i < this.gamepad.buttons.length; i++) {
-            const button = this.gamepad.buttons[i];
-            this.buttonStates[i] = button.pressed || button.value > 0.5;
-        }
-        
-        // Update axis states
-        for (let i = 0; i < this.gamepad.axes.length; i++) {
-            let value = this.gamepad.axes[i];
-            // Apply dead zone
-            if (Math.abs(value) < this.deadZone) {
-                value = 0;
-            }
-            this.axisStates[i] = value;
-        }
-    }
-    
-    // Get button state
-    getButton(buttonName) {
-        const buttonIndex = this.buttonMap[buttonName];
-        if (buttonIndex === undefined || !this.connected) return false;
-        return this.buttonStates[buttonIndex] || false;
-    }
-    
-    // Get axis value
-    getAxis(axisName) {
-        const axisIndex = this.axisMap[axisName];
-        if (axisIndex === undefined || !this.connected) return 0;
-        return this.axisStates[axisIndex] || 0;
-    }
-    
-    // Check if controller is connected
-    isConnected() {
-        return this.connected;
-    }
-    
-    // Get controller name
-    getName() {
-        if (this.gamepad) {
-            return this.gamepad.id;
-        }
-        return null;
-    }
+export function controllerType(id = '') {
+  if (/dualsense|playstation\s*5|054c.*(?:0ce6|0df2)/i.test(id)) return 'ps5';
+  if (/xbox|xinput|045e/i.test(id)) return 'xbox';
+  return 'standard';
 }
 
-// Export the ControllerHandler class
-export { ControllerHandler };
+export function stick(axes, index, deadZone) {
+  const x = axes[index] || 0;
+  const y = axes[index + 1] || 0;
+  const length = Math.hypot(x, y);
+  if (length <= deadZone) return [0, 0];
+  const strength = (Math.min(1, length) - deadZone) / (1 - deadZone);
+  return [x / length * strength, y / length * strength];
+}
+
+export class ControllerHandler {
+  previous = [];
+  buttons = [];
+  move = [0, 0];
+  look = [0, 0];
+  pad = null;
+  seen = null;
+
+  update(deadZone, pads) {
+    if (!pads) {
+      try { pads = navigator.getGamepads?.() || []; }
+      catch { pads = []; }
+    }
+    const connected = [...pads].filter((pad) => pad?.connected);
+    this.seen = connected.find((pad) => pad.mapping === 'standard') || connected[0] || null;
+    const candidates = connected.filter((pad) => pad.mapping === 'standard');
+    const pad = candidates.find((p) => p.index === this.pad?.index) || candidates[0] || null;
+    this.previous = pad?.index === this.pad?.index ? this.buttons : [];
+    this.pad = pad;
+    this.buttons = pad ? pad.buttons.map((b) => b.pressed || b.value >= 0.4) : [];
+    this.move = stick(pad?.axes || [], 0, deadZone);
+    this.look = stick(pad?.axes || [], 2, deadZone);
+  }
+
+  held(action) { return !!this.buttons[BUTTONS[action]]; }
+  pressed(action) { return this.held(action) && !this.previous[BUTTONS[action]]; }
+  get active() { return this.buttons.some(Boolean) || [...this.move, ...this.look].some(Boolean); }
+  get type() { return controllerType(this.pad?.id); }
+}

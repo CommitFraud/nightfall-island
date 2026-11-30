@@ -74,10 +74,19 @@ export const SCHEMA = [
   { key: 'showFps', tab: 'display', label: 'Show FPS counter', type: 'toggle', def: false },
 
   // --- controls
-  { key: 'sensitivity', tab: 'controls', label: 'Mouse sensitivity', type: 'range', min: 10, max: 300, step: 5, def: 100, fmt: pct },
-  { key: 'invertY', tab: 'controls', label: 'Invert mouse Y', type: 'toggle', def: false },
+  { key: 'inputMode', tab: 'controls', label: 'Input device', type: 'select', def: 'auto',
+    options: [['auto', 'Automatic'], ['mouse', 'Mouse & keyboard'], ['controller', 'Controller'], ['touch', 'Touchscreen']] },
+  { key: 'sensitivity', tab: 'controls', input: 'mouse', label: 'Mouse sensitivity', type: 'range', min: 10, max: 300, step: 5, def: 100, fmt: pct },
+  { key: 'invertY', tab: 'controls', input: 'mouse', label: 'Invert mouse Y', type: 'toggle', def: false },
+  { key: 'padSensitivity', tab: 'controls', input: 'controller', label: 'Stick look sensitivity', type: 'range', min: 25, max: 250, step: 5, def: 100, fmt: pct },
+  { key: 'padDeadZone', tab: 'controls', input: 'controller', label: 'Stick dead zone', type: 'range', min: 5, max: 35, step: 1, def: 16, fmt: pct },
+  { key: 'padInvertY', tab: 'controls', input: 'controller', label: 'Invert stick Y', type: 'toggle', def: false },
+  { key: 'touchSensitivity', tab: 'controls', input: 'touch', label: 'Swipe sensitivity', type: 'range', min: 25, max: 250, step: 5, def: 100, fmt: pct },
+  { key: 'touchInvertY', tab: 'controls', input: 'touch', label: 'Invert swipe Y', type: 'toggle', def: false },
+  { key: 'touchAutoFire', tab: 'controls', input: 'touch', label: 'Auto-fire while aiming', type: 'toggle', def: false,
+    desc: 'Fire when aiming down sights at a visible zombie.' },
   { key: 'headBob', tab: 'controls', label: 'Head bob', type: 'toggle', def: true },
-  { key: 'alwaysRun', tab: 'controls', label: 'Always run (Shift walks)', type: 'toggle', def: false },
+  { key: 'alwaysRun', tab: 'controls', input: 'mouse', label: 'Always run (Shift walks)', type: 'toggle', def: false },
 
   // --- audio
   { key: 'volMaster', tab: 'audio', label: 'Master volume', type: 'range', min: 0, max: 100, step: 1, def: 70, fmt: pct },
@@ -204,6 +213,12 @@ export class Settings {
     }
   }
 
+  showInput(mode) {
+    for (const control of Object.values(this.controls)) {
+      if (control.schema.input) control.row.hidden = control.schema.input !== mode;
+    }
+  }
+
   buildRow(s) {
     const row = document.createElement('div');
     row.className = `row row-${s.type}`;
@@ -214,7 +229,7 @@ export class Settings {
     head.appendChild(label);
     row.appendChild(head);
 
-    const c = { schema: s };
+    const c = { schema: s, row };
     if (s.type === 'range') {
       const out = document.createElement('span');
       out.className = 'row-value';
