@@ -392,7 +392,13 @@ class SSAOPass extends Pass {
 
 			cache.set( object, object.visible );
 
-			if ( object.isPoints || object.isLine ) object.visible = false;
+			// Sprites in this game are volumetric billboards: the night mist
+			// banks, torch flames/halos and the player labels. This pass swaps
+			// every material for an opaque MeshNormalMaterial, so a billboard
+			// would otherwise write hard-edged rectangular depth and stamp a
+			// blocky AO shadow wherever it overlaps real geometry — most visible
+			// over the mist, where the quads and the fog sit on top of each other.
+			if ( object.isPoints || object.isLine || object.isSprite ) object.visible = false;
 
 		} );
 
