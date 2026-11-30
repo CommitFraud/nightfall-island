@@ -337,7 +337,10 @@ export class Player {
     const lanternOn = this.lanternEnabled && night > 0.02;
     this.lanternTime += dt;
     const flicker = 1 + Math.sin(this.lanternTime * 11.3) * 0.12 + Math.sin(this.lanternTime * 29.7 + 1.7) * 0.07;
-    this.lanternLight.intensity = lanternOn ? night * 7 * flicker : 0;
+    // Damped: the old instant jump from 0 to full made the lantern pop on the
+    // frame dusk crossed the threshold.
+    this.lanternLight.intensity = THREE.MathUtils.damp(this.lanternLight.intensity,
+      lanternOn ? night * 7 * flicker : 0, 9, dt);
     this.lanternGroup.visible = lanternOn;
     this.lanternBeam.visible = lanternOn;
     this.swayX *= Math.exp(-6 * dt);

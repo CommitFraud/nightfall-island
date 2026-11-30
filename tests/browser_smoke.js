@@ -35,6 +35,30 @@
       press(10);
       check(!api.player.running, 'Second L3 did not end sprint');
       movement = 0;
+      // Torch lights must ramp, never snap: run the pooled lights through a
+      // night walk and watch each one frame by frame.
+      {
+        const base = api.director.base;
+        const tod = api.world.timeOfDay, frozen = api.world.freezeTime;
+        const where = api.player.pos.clone();
+        api.world.freezeTime = true;
+        api.world.timeOfDay = 0.76;
+        let jump = 0;
+        let prev = base.lights.map((L) => L.intensity);
+        movement = -1;
+        for (let i = 0; i < 45; i++) {
+          step();
+          const now = base.lights.map((L) => L.intensity);
+          for (let k = 0; k < now.length; k++) jump = Math.max(jump, Math.abs(now[k] - prev[k]));
+          prev = now;
+        }
+        movement = 0;
+        check(prev.some((v) => v > 0.5), 'Torches light the compound at night');
+        check(jump < 4, `Torch lights ramp instead of popping (one-frame change reached ${jump.toFixed(1)})`);
+        api.player.pos.copy(where);
+        api.world.freezeTime = frozen;
+        api.world.timeOfDay = tod;
+      }
       const standing = api.camera.position.y;
       press(1); step(0.24);
       check(api.player.crouched && api.camera.position.y < standing - 0.4, 'B did not lower the player into crouch');

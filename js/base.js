@@ -21,6 +21,29 @@ function logGeometry() {
   return g;
 }
 
+// Which torch each pooled light keeps. Cost is the distance to the player,
+// with KEEP metres of credit for the torch a slot already owns: a rival has
+// to be clearly (not proportionally) closer to take the slot, so a light never
+// jumps while the ranking shuffles, and far torches are still replaced once
+// the player walks towards new ones.
+const KEEP = 3;
+export function planLightSlots(slots, torches, px, pz, owned) {
+  const dist = torches.map((tr) => Math.hypot(tr.x - px, tr.z - pz));
+  const pairs = [];
+  for (let s = 0; s < slots; s++) {
+    for (let t = 0; t < torches.length; t++) {
+      pairs.push({ s, t, cost: dist[t] - (owned[s] === t ? KEEP : 0) });
+    }
+  }
+  pairs.sort((a, b) => a.cost - b.cost);
+  const next = new Array(slots).fill(-1);
+  const taken = new Uint8Array(torches.length);
+  for (const p of pairs) {
+    if (next[p.s] < 0 && !taken[p.t]) { next[p.s] = p.t; taken[p.t] = 1; }
+  }
+  return next;
+}
+
 export class Base {
   constructor({ scene, world, tex, audio }) {
     this.scene = scene;
@@ -119,11 +142,15 @@ export class Base {
     }
     this.lights = [];
     for (let i = 0; i < 8; i++) {
-      const L = new THREE.PointLight(0xff9a48, 0, 17, 1.6);
+      // Reach used to stop at 17 m, so a window went from black to lit as you
+      // closed on it. 30 m keeps a torch you can see actually lighting it.
+      const L = new THREE.PointLight(0xff9a48, 0, 30, 1.6);
       L.castShadow = false;
       this.scene.add(L);
       this.lights.push(L);
     }
+    // One slot per light: which torch it owns and how bright it currently is.
+    this.lightSlots = this.lights.map(() => ({ torch: -1, cur: 0 }));
   }
 
   // Low banks of night mist drifting just outside the walls: the dead come
@@ -178,17 +205,33 @@ export class Base {
     }
     // light the nearest torches (open compounds first)
     if (!p) return;
-    const ranked = this.torches
-      .map((tr) => ({ tr, d: (tr.x - p.x) ** 2 + (tr.z - p.z) ** 2 }))
-      .sort((a, b) => a.d - b.d);
+    // Hysteresis keeps each slot on its torch until a rival is clearly nearer,
+    // and a slot that does move only moves while it is dark. Before this, the
+    // straight distance sort re-parked a full-intensity light on a different
+    // torch the frame the ranking shuffled - a torch popping on and out.
+    const next = planLightSlots(this.lights.length, this.torches, p.x, p.z,
+      this.lightSlots.map((s) => s.torch));
     // (lights stay "visible" with zero intensity by day: toggling visibility
     // would change the light count and recompile every material)
-    this.lights.forEach((L, i) => {
-      const r = ranked[i];
-      if (!r || on <= 0.01) { L.intensity = 0; return; }
-      L.position.set(r.tr.x, r.tr.y, r.tr.z);
-      L.intensity = 9 * on * r.tr.flicker;
-    });
+    for (let i = 0; i < this.lights.length; i++) {
+      const slot = this.lightSlots[i];
+      const L = this.lights[i];
+      const target = on > 0.01 && next[i] >= 0 ? 9 * on * this.torches[next[i]].flicker : 0;
+      if (slot.torch !== next[i]) {
+        // still parked on the torch it is leaving: fade out, swap in the dark
+        slot.cur -= slot.cur * (1 - Math.exp(-dt * 9));
+        if (slot.cur < 0.02) slot.torch = next[i];
+      } else {
+        slot.cur += (target - slot.cur) * (1 - Math.exp(-dt * 6));
+      }
+      const tr = slot.torch >= 0 ? this.torches[slot.torch] : null;
+      if (tr) {
+        L.position.set(tr.x, tr.y, tr.z);
+        L.intensity = slot.cur;
+      } else {
+        L.intensity = 0;
+      }
+    }
   }
 
   // world point from a wall piece: `along` the wall, `off` along its normal

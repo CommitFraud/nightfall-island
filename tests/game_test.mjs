@@ -10,7 +10,7 @@ const { configureMap, ZONES, WALLS, GATES, WINDOWS, STATIONS, WINDOW_SPACING, WI
 const { Buildings } = await import('../js/buildings.js');
 const { World } = await import('../js/world.js');
 const { Game } = await import('../js/game.js');
-const { Base } = await import('../js/base.js');
+const { Base, planLightSlots } = await import('../js/base.js');
 const { WEAPONS, RECOIL, weaponStats } = await import('../js/weapons.js');
 const { AudioEngine } = await import('../js/audio.js');
 const { KeyBindings } = await import('../js/keybinds.js');
@@ -159,6 +159,29 @@ for (const [width, height] of [[1919, 1079], [720, 1281]]) {
     check(viewports.length === players && viewports.reduce((area, v) => area + v.width * v.height, 0) === width * height,
       `${players} split-screen viewports cover the full display at ${width} × ${height}`);
   }
+}
+// Torch light pool: slots are sticky, so a few centimetres of player movement
+// cannot re-park a full-brightness light onto a different torch (the old pop).
+{
+  const torches = [];
+  for (let i = 0; i < 24; i++) torches.push({ x: i * 4.2, z: (i % 2) * 0.9 });
+  let owned = planLightSlots(8, torches, 6.4, 0.4, new Array(8).fill(-1));
+  check(owned.every((t) => t >= 0) && new Set(owned).size === 8, 'Every light gets its own torch');
+  let moved = 0;
+  for (let step = 0; step < 40; step++) {
+    const next = planLightSlots(8, torches, 6.4 + step * 0.02, 0.4 + Math.sin(step) * 0.25, owned);
+    for (let s = 0; s < 8; s++) if (next[s] !== owned[s]) moved++;
+    owned = next;
+  }
+  check(moved === 0, `A 0.8 m walk keeps every light parked on its torch (moved ${moved})`);
+  // Walking a long way must still hand lights over, one step at a time: hysteresis
+  // keeps a slot on its torch until a rival is clearly closer, so a march along
+  // the line should leave every light within a couple of torches of the player.
+  for (let x = 7.4; x <= 40; x += 1) owned = planLightSlots(8, torches, x, 0.4, owned);
+  const dist = owned.map((t) => Math.hypot(torches[t].x - 40, torches[t].z - 0.4)).sort((a, b) => b - a);
+  const ideal = torches.map((t) => Math.hypot(t.x - 40, t.z - 0.4)).sort((a, b) => b - a)[8 - 1];
+  check(dist[0] <= ideal + 0.01,
+    `After walking the line the pool still covers the closest torches (farthest ${dist[0].toFixed(1)} m, ideal ${ideal.toFixed(1)} m)`);
 }
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
