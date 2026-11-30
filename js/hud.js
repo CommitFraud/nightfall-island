@@ -3,8 +3,7 @@ import * as THREE from 'three';
 const $ = (id) => document.getElementById(id);
 
 export class HUD {
-  constructor({ scoreEl, hintEl, minimapCanvas, crosshairEl, fpsEl }) {
-    this.scoreEl = scoreEl;
+  constructor({ hintEl, minimapCanvas, crosshairEl, fpsEl }) {
     this.hintEl = hintEl;
     this.crosshairEl = crosshairEl;
     this.fpsEl = fpsEl;
@@ -43,6 +42,17 @@ export class HUD {
     el.classList.remove(cls);
     void el.offsetWidth; // reflow so the CSS animation replays
     el.classList.add(cls);
+  }
+
+  setRoundTime(seconds, breakTime = false, surge = false, duration = 1) {
+    const el = $('roundTimer');
+    const total = Math.ceil(seconds);
+    el.hidden = total <= 0;
+    const clock = `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+    this.put('roundTimer', $('roundTimerClock'), 'text', clock);
+    this.put('roundPhase', $('roundTimerPhase'), 'text', breakTime ? 'RESTOCK' : surge ? 'FINAL SURGE' : 'SURVIVE');
+    el.classList.toggle('urgent', surge && !breakTime);
+    el.style.setProperty('--remaining', String(Math.min(1, seconds / duration)));
   }
 
   setRound(n, pulse = false) {
@@ -142,7 +152,7 @@ export class HUD {
       this.put('prompt-d', this.el.prompt, 'display', 'none');
       return;
     }
-    let html = `<kbd>E</kbd>${pr.text}`;
+    let html = `<kbd>${this.useBinding || 'E'}</kbd>${pr.text}`;
     if (pr.cost) html += `<span class="cost${pr.cost > points ? ' poor' : ''}">${pr.cost}</span>`;
     this.put('prompt-h', this.el.prompt, 'html', html);
     this.put('prompt-d', this.el.prompt, 'display', 'block');
@@ -257,18 +267,8 @@ export class HUD {
   }
 
   setVisible(part, on) {
-    const el = { minimap: this.canvas, score: this.scoreEl, crosshair: this.crosshairEl, fps: this.fpsEl }[part];
+    const el = { minimap: this.canvas, crosshair: this.crosshairEl, fps: this.fpsEl }[part];
     if (el) el.style.display = on ? '' : 'none';
-  }
-
-  setScore(collected, total) {
-    const text = collected >= total && total > 0
-      ? `All ${total} coins found!`
-      : `Coins ${collected} / ${total}  ·  250 pts each`;
-    if (text !== this.lastScore) {
-      this.scoreEl.textContent = text;
-      this.lastScore = text;
-    }
   }
 
   tickFps(dt) {
@@ -281,7 +281,7 @@ export class HUD {
     }
   }
 
-  // North-up radar: island map, trees, coins, stations, zombies + heading.
+  // North-up radar: island map, trees, stations, zombies + heading.
   drawMinimap(px, pz, dx, dz, world, extra = {}) {
     if (this.canvas.style.display === 'none') return;
     const c = this.ctx;
@@ -311,18 +311,6 @@ export class HUD {
       const oz = t.z - pz;
       if (Math.abs(ox) > lim || Math.abs(oz) > lim) continue;
       c.fillRect(CX + ox * S - 1.5, CY + oz * S - 1.5, 3, 3);
-    }
-
-    c.fillStyle = '#ffd85e';
-    c.strokeStyle = 'rgba(0,0,0,0.6)';
-    for (const coin of world.coins) {
-      const ox = coin.mesh.position.x - px;
-      const oz = coin.mesh.position.z - pz;
-      if (Math.abs(ox) > lim || Math.abs(oz) > lim) continue;
-      c.beginPath();
-      c.arc(CX + ox * S, CY + oz * S, 3, 0, Math.PI * 2);
-      c.fill();
-      c.stroke();
     }
 
     // Compound walls: palisade, gates (amber = buyable, grey = sealed),

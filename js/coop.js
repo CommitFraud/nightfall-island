@@ -48,7 +48,7 @@ export class Coop {
     g.zombies.clear();
     const round = Math.max(g.round, this.savedRound);
     g.round = Math.max(0, round - 1); // replay the round in progress
-    g.toSpawn = 0;
+    g.roundTime = 0;
     g.intermission = this.net.session?.started ? 8 : 4;
     this.nextZombie = 1;
   }
@@ -98,6 +98,10 @@ export class Coop {
       hurt: (p, amount, from) => {
         if (p.remote) this.net.send({ t: 'hurt', to: p.remote, d: amount, from: [r2(from.x), r2(from.y), r2(from.z)] });
         else this.game.damagePlayer(amount, from);
+      },
+      grab: (p, from) => {
+        if (p.remote) this.net.send({ t: 'grab', to: p.remote, from: [r2(from.x), r2(from.y), r2(from.z)] });
+        else this.game.grabPlayer(from);
       }
     };
   }
@@ -116,10 +120,10 @@ export class Coop {
       let lost = 0;
       LIMBS.forEach((l, i) => { if (z.lost[l]) lost |= 1 << i; });
       return [z.nid, z.lookSeed, TYPES.indexOf(z.type), r2(p.x), r2(p.y), r2(p.z), r2(z.yaw), STATES.indexOf(z.state),
-        r2(z.attackT || 0), lost, z.deathHead ? 1 : 0, r2(z.speed)];
+        r2(z.attackT || 0), lost, z.deathHead ? 1 : 0, r2(z.speed), !!z.grabbing];
     });
     return {
-      t: 'sim', r: g.round, i: r2(Math.max(0, g.intermission)), z: zombies,
+      t: 'sim', r: g.round, rt: r2(g.roundTime), surge: g.lastStand, i: r2(Math.max(0, g.intermission)), z: zombies,
       b: g.base.windows.map((w) => w.boards.reduce((m, b, k) => (b.present ? m | (1 << k) : m), 0)),
       p: g.powerups.map((pu) => [pu.id, pu.type, r2(pu.x), r2(pu.z)])
     };
@@ -145,10 +149,17 @@ export class Coop {
     }
     this.wasBreak = onBreak;
     g.intermission = s.i;
+    if (!onBreak && s.surge && !g.lastStand) {
+      g.hud.announce('FINAL SURGE');
+      g.audio.finalSurge?.();
+      g.lastStand = true;
+    }
+    if (onBreak || !s.surge) g.lastStand = false;
+    g.roundTime = Number.isFinite(s.rt) ? s.rt : 0;
 
     // zombies
     const known = new Map(Z.list.map((z) => [z.nid, z]));
-    for (const [nid, seed, type, x, y, z, yaw, state, attackT, lost, head, speed] of s.z) {
+    for (const [nid, seed, type, x, y, z, yaw, state, attackT, lost, head, speed, grabbing] of s.z) {
       let q = known.get(nid);
       known.delete(nid);
       if (!q) {
@@ -163,6 +174,7 @@ export class Coop {
       q.net.yaw = yaw;
       q.speed = speed;
       q.attackT = attackT;
+      q.grabbing = grabbing;
       LIMBS.forEach((l, i) => { if (lost & (1 << i) && !q.lost[l]) Z.sever(q, l, null); });
       if (STATES[state] === 'dead') {
         if (q.state !== 'dead') {
@@ -233,6 +245,8 @@ export class Coop {
     const g = this.game;
     if (msg.t === 'sim') this.applySnapshot(msg);
     else if (msg.t === 'auth') this.setAuthority(msg.id);
+    else if (msg.t === 'camp') g.hud.announce('THE FOG IS CLOSING IN - KEEP MOVING');
+    else if (msg.t === 'grab') g.grabPlayer(new THREE.Vector3(...msg.from));
     else if (msg.t === 'hurt') {
       g.damagePlayer(msg.d, new THREE.Vector3(...msg.from));
     } else if (msg.t === 'award') {
@@ -250,15 +264,19 @@ export class Coop {
       this.standUp();
       g.health = Math.ceil(g.maxHealth / 2);
       g.hud.announce(`REVIVED BY ${msg.name.toUpperCase()}`);
-    } else if (msg.t === 'over') {
-      this.gameOver(msg.round);
     } else if (!this.authority) {
       return;
     } else if (msg.t === 'hit') {
       this.applyRemoteHit(msg);
     } else if (msg.t === 'repair') {
       const w = g.base.windows[msg.w];
-      if (w && !w.busy && g.base.repairBoard(w)) this.net.send({ t: 'award', to: msg.from, points: 10, board: true });
+      const player = this.net.others.get(msg.from);
+      if (!player?.seen || player.down || !w || w.busy || !g.base.zoneOpen[w.zone]) return;
+      if (Math.abs(player.pos.y - w.y) > 1.3) return;
+      if (Math.hypot(player.pos.x - w.in.x, player.pos.z - w.in.z) > 2.4) return;
+      if (!g.base.repairBoard(w)) return;
+      const points = g.repairReward();
+      this.net.send({ t: 'award', to: msg.from, points, board: true });
     } else if (msg.t === 'pickup') {
       const i = g.powerups.findIndex((p) => p.id === msg.id);
       if (i < 0) return;
@@ -321,7 +339,7 @@ export class Coop {
     if (this.game.downed) return null;
     const p = this.game.player.pos;
     for (const o of this.net.others.values()) {
-      if (o.down === 1 && Math.hypot(o.pos.x - p.x, o.pos.z - p.z) < 2.2) return o;
+      if (o.down === 1 && o.pos.distanceTo(p) < 2.2 && Math.abs(o.pos.y - p.y) < 1.3) return o;
     }
     return null;
   }
@@ -332,27 +350,12 @@ export class Coop {
     return o ? { text: `Hold to revive ${o.name}${this.reviveT > 0 ? ` ${Math.round((this.reviveT / REVIVE_TIME) * 100)}%` : ''}`, cost: null } : null;
   }
 
-  gameOver(round) {
-    const g = this.game;
-    const kills = g.kills;
-    g.reset(); // records the run for your unlocks
-    g.mode = 'world';
-    g.state = 'playing';
-    g.coop = this;
-    this.standUp();
-    this.savedRound = 0;
-    this.taken = null;
-    if (this.authority) this.takeOver();
-    g.hud.setRound(0);
-    g.hud.banner('OVERRUN', `The team survived ${round} round${round === 1 ? '' : 's'} · you made ${kills} kills · a new game starts shortly`);
-  }
-
   // every frame
   update(dt) {
     const g = this.game;
     if (g.state !== 'playing') return;
     if (this.authority) {
-      // barricades restore and fallen players return when a round ends
+      // fallen players return when a round ends
       const onBreak = g.intermission > 0 && g.round > 0;
       if (onBreak && !this.wasBreak) this.newRound();
       this.wasBreak = onBreak;
@@ -365,10 +368,8 @@ export class Coop {
       const allDown = g.downed && [...this.net.others.values()].every((o) => !o.seen || o.down);
       this.overT = allDown ? this.overT + dt : 0;
       if (this.overT > 2) {
-        this.overT = 0;
-        const round = g.round;
-        this.net.send({ t: 'over', round });
-        this.gameOver(round);
+        this.overT = -Infinity;
+        this.net.send({ t: 'over' });
       }
     }
     if (g.downed && !this.out) {

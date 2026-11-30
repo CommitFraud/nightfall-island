@@ -53,7 +53,7 @@ export class TouchControls {
       }
       this.bind(button, (e) => {
         if (action === 'jump') this.jumpQueued = true;
-        if (action === 'aim' || action === 'sprint') {
+        if (action === 'aim' || action === 'sprint' || action === 'crouch') {
           const enabled = !this.held.has(action);
           if (enabled) this.held.add(action);
           else this.held.delete(action);
@@ -113,5 +113,6 @@ export class TouchControls {
   }
 
   get sprint() { return this.held.has('sprint'); }
+  get crouch() { return this.held.has('crouch'); }
   get jump() { return this.jumpQueued || this.held.has('jump'); }
 }

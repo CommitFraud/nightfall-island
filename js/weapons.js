@@ -6,53 +6,60 @@ import { buildGun, updateArms, gunMaterials, pulseForged } from './gunmodels.js'
 
 // spread / adsSpread: cone half-angle in radians. adsSpeed: how fast the
 // sights come up (higher = snappier). Recoil lives in RECOIL below.
-// reserve = the most spare ammo you can carry (500 for every gun except the
-// Plasma Caster). Automatics carry 85-round magazines; the belt-fed LMG 100.
-export const MAX_RESERVE = 500;
+// reserve is the maximum spare ammo for each weapon.
 export const WEAPONS = {
   pistol: {
-    name: 'P-11 Sidearm', damage: 55, rpm: 450, auto: false, mag: 10, reserve: MAX_RESERVE, reload: 1.0,
+    name: 'P-11 Sidearm', damage: 55, rpm: 450, auto: false, mag: 10, reserve: 90, reload: 1.0,
     spread: 0.01, adsSpread: 0.0012, pellets: 1, range: 120, headMult: 2.6, zoom: 1.15,
     adsSpeed: 20, sound: 'pistol', price: 0
   },
   smg: {
-    name: 'Vandal SMG', damage: 45, rpm: 860, auto: true, mag: 85, reserve: MAX_RESERVE, reload: 1.35,
+    name: 'Vandal SMG', damage: 38, rpm: 750, auto: true, mag: 32, reserve: 192, reload: 1.35,
     spread: 0.024, adsSpread: 0.005, pellets: 1, range: 80, headMult: 2.2, zoom: 1.2,
     adsSpeed: 18, sound: 'smg', price: 1000
   },
   shotgun: {
-    name: 'Brute 12', damage: 45, rpm: 80, auto: false, mag: 6, reserve: MAX_RESERVE, reload: 2.4, perShell: 0.3,
+    name: 'Brute 12', damage: 36, rpm: 80, auto: false, mag: 6, reserve: 48, reload: 2.4, perShell: 0.3,
     spread: 0.075, adsSpread: 0.045, pellets: 9, range: 45, headMult: 1.6, zoom: 1.1,
     falloff: [9, 32], adsSpeed: 15, sound: 'shotgun', price: 1250
   },
   rifle: {
-    name: 'Warden AR', damage: 85, rpm: 620, auto: true, mag: 85, reserve: MAX_RESERVE, reload: 1.45,
+    name: 'Warden AR', damage: 66, rpm: 560, auto: true, mag: 30, reserve: 150, reload: 1.45,
     spread: 0.019, adsSpread: 0.0012, pellets: 1, range: 160, headMult: 3, zoom: 1.55,
     adsSpeed: 15, sound: 'rifle', price: 1400
   },
   dmr: {
-    name: 'Longbow DMR', damage: 240, rpm: 300, auto: false, mag: 20, reserve: MAX_RESERVE, reload: 1.5,
+    name: 'Longbow DMR', damage: 155, rpm: 230, auto: false, mag: 12, reserve: 72, reload: 1.5,
     spread: 0.012, adsSpread: 0.0004, pellets: 1, range: 220, headMult: 3, zoom: 2.4,
     adsSpeed: 12, sound: 'dmr', price: 1750
   },
   lmg: {
-    name: 'Hailstorm LMG', damage: 110, rpm: 720, auto: true, mag: 100, reserve: MAX_RESERVE, reload: 2.2,
+    name: 'Hailstorm LMG', damage: 75, rpm: 590, auto: true, mag: 60, reserve: 240, reload: 2.2,
     spread: 0.03, adsSpread: 0.004, pellets: 1, range: 160, headMult: 2.5, zoom: 1.4,
     adsSpeed: 10, sound: 'lmg', price: 2500
   },
   plasma: {
-    name: 'Plasma Caster', damage: 1400, rpm: 170, auto: false, mag: 12, reserve: 96, reload: 1.5,
+    name: 'Plasma Caster', damage: 480, rpm: 95, auto: false, mag: 6, reserve: 30, reload: 1.5,
     spread: 0.004, adsSpread: 0.001, pellets: 1, range: 200, headMult: 1, zoom: 1.25,
-    adsSpeed: 14, projectile: { speed: 80, radius: 4.5 }, sound: 'plasma', price: 0, boxOnly: true
+    adsSpeed: 14, projectile: { speed: 80, radius: 3.2 }, sound: 'plasma', price: 0, boxOnly: true
   }
 };
 
+Object.assign(WEAPONS, {
+  marshal: { ...WEAPONS.pistol, name: 'Marshal Heavy Sidearm', damage: 110, rpm: 260, mag: 7, reserve: 63, reload: 1.35, price: 850, sound: 'marshal' },
+  courier: { ...WEAPONS.smg, name: 'Courier Flechette PDW', damage: 24, rpm: 800, pellets: 3, spread: 0.041, adsSpread: 0.019, range: 48, mag: 25, reserve: 150, price: 1300, sound: 'courier' },
+  breach: { ...WEAPONS.shotgun, name: 'Breach Compact Shotgun', damage: 31, rpm: 140, mag: 4, reserve: 36, perShell: 0.38, falloff: [6, 23], price: 1500, sound: 'breach' },
+  sentinel: { ...WEAPONS.rifle, name: 'Sentinel Patrol Carbine', damage: 91, rpm: 360, auto: false, mag: 18, reserve: 108, price: 1600, sound: 'sentinel' },
+  surveyor: { ...WEAPONS.dmr, name: 'Surveyor Precision Rifle', damage: 230, rpm: 125, mag: 5, reserve: 40, range: 250, price: 2100, sound: 'surveyor' }
+});
+
 // --- forge upgrades ------------------------------------------------------------------
-// A forged weapon hits 2.2x as hard, holds 1.5x the rounds, reloads faster
-// and gets a new name and a glowing finish. Spare ammo stays capped at 500.
+// Forging increases damage and magazine size and speeds up reloads.
 export const FORGED_NAMES = {
   pistol: 'P-11 Verdict', smg: 'Vandal Riot', shotgun: 'Brute Avalanche', rifle: 'Warden Absolute',
-  dmr: 'Longbow Starfall', lmg: 'Hailstorm Tempest', plasma: 'Plasma Nova'
+  dmr: 'Longbow Starfall', lmg: 'Hailstorm Tempest', plasma: 'Plasma Nova',
+  marshal: 'Marshal Aftershock', courier: 'Courier Needle Storm', breach: 'Breach Undertow',
+  sentinel: 'Sentinel Iron Watch', surveyor: 'Surveyor Last Light'
 };
 const forgedCache = {};
 export function weaponStats(w) {
@@ -63,11 +70,11 @@ export function weaponStats(w) {
     forgedCache[w.id] = {
       ...base,
       name: FORGED_NAMES[w.id],
-      damage: Math.round(base.damage * 2.2),
+      damage: Math.round(base.damage * 1.65),
       mag: Math.round(base.mag * 1.5),
-      reserve: plasma ? 144 : base.reserve,
+      reserve: base.reserve,
       reload: base.reload * 0.85,
-      ...(plasma ? { projectile: { speed: 95, radius: 6 } } : {})
+      ...(plasma ? { projectile: { speed: 95, radius: 4 } } : {})
     };
   }
   return forgedCache[w.id];
@@ -96,7 +103,12 @@ export const RECOIL = {
 // Closed-bolt guns keep a round in the chamber: a tactical reload (mag not
 // empty) holds mag + 1; an empty reload is slower (release the bolt/slide).
 // The LMG fires from an open bolt and the shotgun feeds from a tube: no +1.
-export const CHAMBERED = new Set(['pistol', 'smg', 'rifle', 'dmr']);
+Object.assign(RECOIL, {
+  marshal: { ...RECOIL.pistol, up: 2.9 }, courier: { ...RECOIL.smg, up: 0.8 },
+  breach: { ...RECOIL.shotgun, up: 3.1 }, sentinel: { ...RECOIL.rifle, up: 1.3 },
+  surveyor: { ...RECOIL.dmr, up: 3.4 }
+});
+export const CHAMBERED = new Set(['pistol', 'smg', 'rifle', 'dmr', 'marshal', 'courier', 'sentinel', 'surveyor']);
 const DEG = Math.PI / 180;
 
 // Critically-ish damped spring helper: x'' = -k x - c x'
@@ -196,11 +208,12 @@ export function rayWorld(world, o, d, maxDist) {
       if (t <= 0 || t >= best) continue;
       const y = o.y + d.y * t;
       const top = (c.top ?? 3.4) + (c.y ?? world.getHeight(c.x, c.z));
-      if (y < top) best = t;
+      if (y < top && (c.y === undefined || y >= c.y)) best = t;
     }
   }
   // compound walls (palisades, window sills, closed gates)
   if (world.wallRay) best = world.wallRay(o, d, best);
+  if (world.buildings) best = world.buildings.raycast(o, d, best);
   return best;
 }
 
@@ -616,11 +629,13 @@ export class WeaponSystem {
     this.worldMuzzleLight.color.set(lc);
     this.muzzleLight.intensity = d.projectile ? 1.5 : 2.2;
     this.worldMuzzleLight.intensity = d.projectile ? 3 : 4;
-    this.audio.gun?.(d.sound);
+    const feet = this.player.pos;
+    const covered = this.world.buildings.ceilingAt(feet.x, feet.z, this.camera.position.y) < feet.y + 5;
+    this.audio.gun?.(d.sound, { covered });
 
     // Moving parts + brass: slide/bolt cycle, shotgun pumps after the shot.
     this.cycleT = 0;
-    if (w.id === 'shotgun') this.pumpT = 0;
+    if (w.id === 'shotgun' || w.id === 'breach') this.pumpT = 0;
     else if (model.eject) this.ejectShell(model, 'brass');
     // a wisp of smoke from the muzzle
     this.effects.emit(muzzlePos, { count: 1, color: [0.3, 0.3, 0.3], speed: 0.35, size: 0.05, life: 0.7, gravity: -0.5, drag: 2 });
@@ -807,7 +822,7 @@ export class WeaponSystem {
     const g = m.group;
     // pistols sit a bit higher/closer to centre; long guns low-right so the
     // stock runs off the screen corner like it's tucked into the shoulder
-    const long = m.id !== 'pistol';
+    const long = m.id !== 'pistol' && m.id !== 'marshal';
     const hip = this._v.set(long ? 0.2 : 0.16, long ? -0.205 : -0.17, m.hipZ);
     const ads = this._adsV || (this._adsV = new THREE.Vector3());
     ads.set(0, -m.sightY, m.adsZ);
@@ -818,7 +833,7 @@ export class WeaponSystem {
     g.rotation.set(0.02 * hipK, 0.08 * hipK, 0.04 * hipK);
     // Sway/bob shrink almost to nothing when aiming so the sights stay
     // centred on the crosshair point.
-    const steady = 1 - this.adsT * 0.92;
+    const steady = (1 - this.adsT * 0.92) * (p.crouched ? 0.55 : 1);
     const bobK = steady * (p.grounded ? Math.min(1, p.planarSpeed / 5) : 0);
     g.position.x += Math.sin(p.bobPhase * 0.5) * 0.012 * bobK;
     g.position.y += -Math.abs(Math.cos(p.bobPhase * 0.5)) * 0.012 * bobK;
@@ -872,7 +887,7 @@ export class WeaponSystem {
 
     // Magnified scope: once the rifle is at the eye, swap the 3D model for the
     // full-screen scope view (looking through a modelled tube is just black).
-    this.scoped = m.id === 'dmr' && this.adsT > 0.85 && (this.state === 'idle' || this.state === 'melee');
+    this.scoped = (m.id === 'dmr' || m.id === 'surveyor') && this.adsT > 0.85 && (this.state === 'idle' || this.state === 'melee');
     g.visible = !this.scoped;
 
     this.animateParts(m, w, d, dt, k);

@@ -2,6 +2,7 @@
 /release/*.msi
 /release/*.msix
 /backup/
+/.split-screen-dev/
 /worlds/
 __pycache__/
 .claude/

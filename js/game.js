@@ -3,8 +3,7 @@
 import * as THREE from 'three';
 import { WEAPONS, buildWeaponModel, weaponStats, FORGED_NAMES } from './weapons.js';
 import { LOADOUTS, dailyInfo, stream } from './progression.js';
-import { WATER_LEVEL } from './world.js';
-import { label, glowSprite } from './sprites.js';
+import { label } from './sprites.js';
 import { Base } from './base.js';
 import { ZONES, STATIONS, zoneAt } from './layout.js';
 
@@ -23,9 +22,6 @@ export const PERKS = {
 
 // Balance, tuned for ONE player (the game is solo).
 const SOLO = {
-  firstRounds: [4, 6, 8, 11, 14], // zombies in rounds 1-5
-  perRound: 2.5,                  // extra zombies per round after 5
-  maxZombies: 60,
   intermission: 22,               // seconds to restock between rounds
   repairEvery: 0.4                // seconds per board while holding E
 };
@@ -42,7 +38,8 @@ const POWERUPS = {
 };
 
 const BOX_PRICE = 950;
-const BOX_POOL = [['smg', 16], ['shotgun', 16], ['rifle', 18], ['dmr', 16], ['lmg', 20], ['plasma', 10]];
+const BOX_POOL = [['smg', 16], ['shotgun', 16], ['rifle', 18], ['dmr', 16], ['lmg', 20], ['plasma', 10],
+  ['marshal', 12], ['courier', 14], ['breach', 12], ['sentinel', 12]];
 const AMMO_PRICE = 500; // ammo cache: refills every weapon you carry
 const FORGE_PRICE = 5000;
 const FORGE_TIME = 3.2;
@@ -96,12 +93,17 @@ export class Game {
     this.points = 500;
     this.kills = 0;
     this.headshots = 0;
+    this.downed = false;
+    this.nearStation = null;
     this.maxHealth = 100;
     this.health = 100;
     this.regenDelay = 0;
     this.perks = new Set();
     this.timers = { double: 0, insta: 0 };
-    this.toSpawn = 0;
+    this.roundTime = 0;
+    this.lastStand = false;
+    this.campPositions = new Map();
+    this.hud.setRoundTime(0);
     this.spawnTimer = 0;
     this.intermission = 3;
     this.deathT = 0;
@@ -112,12 +114,17 @@ export class Game {
     this.base.reset();
     this.state = 'menu';
     this.player.alive = true;
+    this.player.grabTime = 0;
+    this.player.crouched = false;
+    this.player.jumpHeld = false;
     this.player.speedMult = 1;
     this.player.sprintMult = 1;
     this.player.stamina = 1;
     this.player.exhausted = false;
     this.player.deathT = 0;
     this.player.pos.set(0, this.world.getHeight(0, 0), 0);
+    this.player.eyeFloor = this.player.pos.y;
+    this.player.wasOnStairs = false;
     this.player.vel.set(0, 0, 0);
     this.player.setRotation(-0.6, 0.02);
     this.weapons.reset();
@@ -133,7 +140,6 @@ export class Game {
     if (this.state === 'gameover') this.reset();
     if (this.state === 'menu') {
       this.state = 'playing';
-      // multiplayer world: points, guns and gates come from the host's save
       if (this.mode === 'world') return;
       this.intermission = 2.5;
       if (this.mode === 'daily') this.startDaily();
@@ -206,22 +212,48 @@ export class Game {
     }
   }
 
+  repairReward() {
+    if (this.repairPoints >= REPAIR_CAP) return 0;
+    this.repairPoints += REPAIR_POINTS;
+    return REPAIR_POINTS;
+  }
+
   onShotFired() { this.run.shots++; }
   onShotHit() { this.run.hits++; }
 
   // --- rounds -----------------------------------------------------------
-  zombieCount(n) {
-    const solo = n <= 5 ? SOLO.firstRounds[n - 1] : Math.min(SOLO.maxZombies, Math.round(SOLO.firstRounds[4] + (n - 5) * SOLO.perRound));
-    return Math.round(solo * (1 + 0.6 * ((this.coop?.size || 1) - 1)));
-  }
-
   // How many can be attacking at once, and how fast they arrive.
   maxAlive(n) {
     return Math.round(Math.min(14, 3 + Math.ceil(n * 0.9)) * (1 + 0.35 * ((this.coop?.size || 1) - 1)));
   }
 
   spawnInterval(n) {
-    return Math.max(1.3, 4 - n * 0.25) / (1 + 0.4 * ((this.coop?.size || 1) - 1));
+    const team = 1 + 0.35 * ((this.coop?.size || 1) - 1);
+    const pace = Math.max(1.3, 9 / (1 + (n - 1) * 0.11) / team);
+    return this.lastStand ? pace * 0.45 : pace;
+  }
+
+  updateCamping(dt) {
+    const players = this.coop ? this.coop.livingPlayers() : [this.player];
+    const targets = this.coop?.targeting();
+    for (const player of players) {
+      const id = player.remote || 0;
+      let spot = this.campPositions.get(id);
+      if (!spot || Math.hypot(spot.x - player.pos.x, spot.z - player.pos.z) > 4) {
+        spot = { x: player.pos.x, z: player.pos.z, seconds: 0, nextDamage: 60 };
+        this.campPositions.set(id, spot);
+      }
+      if (spot.seconds < 45 && spot.seconds + dt >= 45) {
+        if (id) this.coop.net.send({ t: 'camp', to: id });
+        else this.hud.announce('THE FOG IS CLOSING IN - KEEP MOVING');
+      }
+      spot.seconds += dt;
+      if (spot.seconds >= spot.nextDamage) {
+        spot.nextDamage += 2;
+        if (targets) targets.hurt(player, 15, player.pos);
+        else this.damagePlayer(15, player.pos);
+      }
+    }
   }
 
   // Round 1: 2 pistol body shots. Round 7: ~4 rifle body shots / 2 headshots.
@@ -231,9 +263,15 @@ export class Game {
     return base * this.rules.hp * (this.modId === 'horde' ? 1.4 : 1);
   }
 
+  roundDuration(n = this.round) {
+    return 60 + Math.max(0, n - 1) * 25;
+  }
+
   startRound(n) {
     this.round = n;
-    this.toSpawn = this.zombieCount(n);
+    this.roundTime = this.roundDuration();
+    this.lastStand = false;
+    this.campPositions.clear();
     this.spawnTimer = 1.2;
     this.drops = 0;
     this.repairPoints = 0;
@@ -247,46 +285,23 @@ export class Game {
   endRound() {
     this.intermission = SOLO.intermission;
     this.hud.setRound(this.round, true);
-    // the barricades are put back up between rounds (the daily "Thin Walls"
-    // rule only gets its 2 boards back)
-    const keep = this.modId === 'walls' ? 2 : 99;
-    let fixed = false;
-    for (const w of this.base.windows) {
-      if (w.busy) continue;
-      w.boards.forEach((b, k) => {
-        if (b.present || k >= keep) return;
-        b.present = true;
-        b.anim = { type: 'fix', t: -k * 0.12, p: w.in.clone().setY(w.y + 0.4) };
-        fixed = true;
-      });
-    }
-    if (fixed) this.audio.boardFix?.();
-    this.hud.banner(`ROUND ${this.round} SURVIVED`, 'Barricades restored · restock while you can');
+    this.zombies.clear();
+    this.hud.banner(`ROUND ${this.round} SURVIVED`, 'Repair barricades and restock');
     this.audio.roundEnd?.();
   }
 
   // Zombies rise outside the walls, a few metres beyond a barricaded window
   // of an unlocked compound (windows near the player are favoured).
-  findSpawn(random = Math.random) {
+  findSpawn(random = Math.random, recovering = false) {
     const p = this.coop ? this.coop.spawnFocus() : this.player.pos;
-    for (let i = 0; i < 30; i++) {
-      const win = this.base.pickWindow(p, random);
-      if (!win) return null;
-      const d = 4.5 + Math.random() * 6;
-      const side = (Math.random() - 0.5) * 6;
-      const x = win.x + win.nx * d + win.nz * side;
-      const z = win.z + win.nz * d + win.nx * side;
-      if (zoneAt(x, z, 1.2) >= 0) continue; // never inside a compound (open or locked)
-      if (this.world.getHeight(x, z) < WATER_LEVEL + 0.4) continue;
-      if (this.world.blocked(x, z, 0.6)) continue;
-      return { x, z, window: win };
-    }
-    return null;
+    const win = recovering ? this.base.nearestWindow(p) : this.base.pickWindow(p, random);
+    return win ? { ...win.spawn, window: win } : null;
   }
 
   spawnZombie() {
-    const s = this.findSpawn();
+    const s = this.findSpawn(this.rng.spawn);
     if (!s) return false;
+    s.window.spawns++;
     const n = this.round;
     const D = this.rules;
     const rnd = this.rng.spawn;
@@ -414,6 +429,13 @@ export class Game {
     }
   }
 
+  grabPlayer(from) {
+    if (!this.player.alive || this.downed || this.state !== 'playing' || this.player.grabTime > 0) return;
+    this.player.grabbed(from);
+    this.hud.announce('GRABBED');
+    this.audio.zombieSwipe?.();
+  }
+
   addPoints(n) {
     if (this.timers.double > 0 && n > 0) n *= 2;
     if (n > 0 && this.modId === 'night') n = Math.round(n * 1.25);
@@ -438,8 +460,36 @@ export class Game {
   }
 
   // --- power-ups ------------------------------------------------------------
+  powerupPosition(pos) {
+    let best = null, bestDistance = Infinity;
+    for (const [i, room] of ZONES.entries()) {
+      if (!this.base.zoneOpen[i]) continue;
+      const margin = 2.1;
+      const anchorX = THREE.MathUtils.clamp(pos.x, room.x0 + margin, room.x1 - margin);
+      const anchorZ = THREE.MathUtils.clamp(pos.z, room.z0 + margin, room.z1 - margin);
+      for (const dx of [0, -2.5, 2.5, -5, 5]) {
+        for (const dz of [0, -2.5, 2.5, -5, 5]) {
+          const x = THREE.MathUtils.clamp(anchorX + dx, room.x0 + margin, room.x1 - margin);
+          const z = THREE.MathUtils.clamp(anchorZ + dz, room.z0 + margin, room.z1 - margin);
+          const distance = (x - pos.x) ** 2 + (z - pos.z) ** 2;
+          if (distance >= bestDistance) continue;
+          const y = this.world.getHeight(x, z);
+          if (this.world.nearColliders(x, z).some((c) => y + 1.65 > (c.y ?? y)
+              && (x - c.x) ** 2 + (z - c.z) ** 2 < (c.r + 0.75) ** 2)) continue;
+          if (this.world.buildings.stairs.some((step) => step.max.y > y + 0.3
+              && x > step.min.x - 0.65 && x < step.max.x + 0.65 && z > step.min.z - 0.65 && z < step.max.z + 0.65)) continue;
+          best = { x, z };
+          bestDistance = distance;
+        }
+      }
+    }
+    return best;
+  }
+
   maybeDrop(pos) {
     if (this.drops >= 4 || this.rng.drop() > 0.035) return;
+    const spot = this.powerupPosition(pos);
+    if (!spot) return;
     this.drops++;
     const entries = Object.entries(POWERUPS);
     let r = this.rng.drop() * entries.reduce((s, [, p]) => s + p.weight, 0);
@@ -448,7 +498,7 @@ export class Game {
       r -= p.weight;
       if (r <= 0) { type = k; break; }
     }
-    this.createPowerup(type, pos.x, pos.z);
+    this.createPowerup(type, spot.x, spot.z);
   }
 
   createPowerup(type, x, z, id = ++this.powerupId || (this.powerupId = 1)) {
@@ -463,7 +513,7 @@ export class Game {
       new THREE.TorusGeometry(0.45, 0.025, 8, 32),
       new THREE.MeshBasicMaterial({ color: new THREE.Color(...def.color) })
     );
-    g.add(core, ring, glowSprite(def.color.map((c) => c * 0.3), 2.2));
+    g.add(core, ring);
     const tag = label(def.label, null, '#fff3c0');
     tag.position.y = 0.85;
     tag.scale.set(1.8, 0.56, 1);
@@ -505,63 +555,47 @@ export class Game {
     const stone = new THREE.MeshStandardMaterial({ map: T.rock.map, normalMap: T.rock.normalMap, roughness: 0.9 });
     for (const d of STATIONS) {
       const g = new THREE.Group();
-      const y = this.world.getHeight(d.x, d.z);
+      const y = d.loft === undefined ? this.world.getHeight(d.x, d.z) : this.world.buildings.lofts[d.loft].top;
       g.position.set(d.x, y, d.z);
-      // face the middle of the compound it stands in
-      const zr = ZONES[Math.max(0, zoneAt(d.x, d.z))];
-      g.rotation.y = Math.atan2((zr.x0 + zr.x1) / 2 - d.x, (zr.z0 + zr.z1) / 2 - d.z);
+      g.rotation.y = d.wallYaw;
       this.scene.add(g);
       const st = { ...d, group: g, y };
       const shadow = (m) => { m.castShadow = true; m.receiveShadow = true; return m; };
+      if (d.loft !== undefined) {
+        const wall = shadow(new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.85, 0.18), wood));
+        wall.position.set(0, 0.93, -0.35);
+        g.add(wall);
+      }
 
       if (d.kind === 'weapon') {
-        const def = WEAPONS[d.weapon];
-        const crate = shadow(new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.75, 0.7), wood));
-        crate.position.y = 0.37;
-        g.add(crate);
-        for (const sx of [-0.58, 0.58]) {
-          const band = shadow(new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.77, 0.72), iron));
-          band.position.set(sx, 0.37, 0);
-          g.add(band);
+        const rack = shadow(new THREE.Mesh(new THREE.BoxGeometry(2, 0.74, 0.15), wood));
+        rack.position.y = 1.35;
+        g.add(rack);
+        for (const x of [-0.62, 0.62]) {
+          const hook = shadow(new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.36), iron));
+          hook.position.set(x, 1.22, 0.19);
+          g.add(hook);
         }
         const gun = buildWeaponModel(d.weapon).group;
-        gun.scale.setScalar(2.2);
-        gun.position.y = 1.25;
+        gun.scale.setScalar(1.8);
+        gun.rotation.y = Math.PI / 2;
+        gun.position.set(0.25, 1.42, 0.25);
         g.add(gun);
-        st.display = gun;
-        const glow = glowSprite([0.5, 0.42, 0.25], 2.2);
-        glow.position.y = 1.25;
-        g.add(glow);
-        st.label = label(def.name, `${def.price}  ·  ammo ${def.price / 2}`);
       } else if (d.kind === 'perk') {
         const P = PERKS[d.perk];
-        const base = shadow(new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.72, 0.3, 10), stone));
-        base.position.y = 0.15;
-        const col = shadow(new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 1.2, 10), stone));
-        col.position.y = 0.9;
-        const cap = shadow(new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.3, 0.15, 10), iron));
-        cap.position.y = 1.55;
-        const glowMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(...P.color) });
-        for (const by of [0.55, 0.95, 1.3]) {
-          const band = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.018, 6, 24), glowMat);
-          band.rotation.x = Math.PI / 2;
-          band.position.y = by;
-          g.add(band);
-        }
-        const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.22, 1), glowMat);
-        orb.position.y = 2.0;
-        const halo = glowSprite(P.color.map((c) => c * 0.35), 2.4);
-        halo.position.y = 2.0;
-        g.add(base, col, cap, orb, halo);
-        st.orb = orb;
-        st.label = label(P.name, `${P.price}  ·  ${P.desc}`);
+        const cabinet = shadow(new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.9, 0.35), iron));
+        cabinet.position.set(0, 1.18, -0.08);
+        g.add(cabinet);
+        const enamel = new THREE.MeshStandardMaterial({ color: new THREE.Color(...P.color).multiplyScalar(0.28), roughness: 0.8 });
+        const plate = new THREE.Mesh(new THREE.BoxGeometry(0.63, 0.68, 0.04), enamel);
+        plate.position.set(0, 1.18, 0.11);
+        g.add(plate);
       } else if (d.kind === 'forge') {
-        // The Forge: a stone furnace with a glowing violet core, an anvil and
-        // a drop hammer that works while it upgrades your weapon.
-        const glowMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.8, 0.5, 3.4) });
+        // The Forge: a stone furnace, an anvil and a working drop hammer.
+        const forgeMetal = new THREE.MeshStandardMaterial({ color: 0x53434b, roughness: 0.8 });
         const body = shadow(new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.5, 0.6), stone));
         body.position.set(0, 0.75, -0.45);
-        const mouth = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.5), glowMat);
+        const mouth = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.5), forgeMetal);
         mouth.position.set(0, 0.75, -0.14);
         const chimney = shadow(new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.9, 0.4), stone));
         chimney.position.set(0.4, 1.9, -0.5);
@@ -586,47 +620,42 @@ export class Game {
         head.position.x = -0.62;
         arm.add(shaft, head);
         arm.rotation.z = -0.35;
-        const halo = glowSprite([0.22, 0.07, 0.45], 2.6);
-        halo.position.set(0, 0.9, 0);
-        const piece = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.06, 0.08), glowMat);
+        const piece = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.06, 0.08), forgeMetal);
         piece.position.set(0, 0.71, 0.3);
         piece.visible = false;
-        g.add(body, mouth, chimney, hood, block, anvil, waist, horn, post, arm, halo, piece);
-        st.forge = { arm, piece, halo, t: 0, strikes: 0 };
-        st.label = label('The Forge', `${FORGE_PRICE}  ·  upgrade your weapon`, '#e2c4ff');
+        g.add(body, mouth, chimney, hood, block, anvil, waist, horn, post, arm, piece);
+        st.forge = { arm, piece, t: 0, strikes: 0 };
       } else if (d.kind === 'ammo') {
-        // Ammo cache: olive ammo cans stacked on a pallet, one lid open
-        // showing belted brass, under a dim work light.
+        // Ammo cans on a wall shelf with a backplate.
         const pallet = shadow(new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.12, 0.9), wood));
-        pallet.position.y = 0.06;
+        pallet.position.y = 0.89;
+        const back = shadow(new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.78, 0.08), iron));
+        back.position.set(0, 1.24, -0.44);
+        g.add(back);
         g.add(pallet);
         const can = new THREE.MeshStandardMaterial({ color: 0x5b6339, roughness: 0.55, metalness: 0.35 });
         const brass = new THREE.MeshStandardMaterial({ color: 0xc99a45, roughness: 0.3, metalness: 0.9 });
         const cans = [[-0.32, 0.12, -0.18], [0.0, 0.12, -0.18], [0.32, 0.12, -0.18], [-0.32, 0.12, 0.2], [0.32, 0.12, 0.2], [-0.16, 0.45, -0.18], [0.16, 0.45, -0.18]];
         for (const [x, y, z] of cans) {
           const c = shadow(new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.33, 0.36), can));
-          c.position.set(x, y + 0.165, z);
+          c.position.set(x, y + 0.995, z);
           c.rotation.y = (Math.random() - 0.5) * 0.12;
           g.add(c);
           const handle = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.02, 0.03), iron);
-          handle.position.set(x, y + 0.34, z);
+          handle.position.set(x, y + 1.17, z);
           g.add(handle);
         }
         // the open can at the front: brass rounds visible
         const open = shadow(new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.36), can));
-        open.position.set(0, 0.27, 0.2);
+        open.position.set(0, 1.10, 0.2);
         g.add(open);
         for (let i = 0; i < 6; i++) {
           const r = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.09, 8), brass);
-          r.position.set(-0.11 + i * 0.044, 0.44, 0.2);
+          r.position.set(-0.11 + i * 0.044, 1.27, 0.2);
           g.add(r);
         }
-        const glow = glowSprite([0.45, 0.42, 0.2], 1.8);
-        glow.position.y = 0.9;
-        g.add(glow);
-        st.label = label('Ammo Cache', `${AMMO_PRICE}  ·  refill all weapons`, '#d8f0b0');
       } else {
-        // Fortune Crate: banded chest with a hinged lid and a light beacon.
+        // Fortune Crate: banded chest with a hinged lid.
         const chest = shadow(new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.6, 0.8), wood));
         chest.position.y = 0.3;
         g.add(chest);
@@ -647,25 +676,6 @@ export class Game {
         }
         g.add(lid);
         st.lid = lid;
-        const innerGlow = new THREE.Mesh(
-          new THREE.PlaneGeometry(1.5, 0.65),
-          new THREE.MeshBasicMaterial({ color: new THREE.Color(0.3, 1.6, 2.4) })
-        );
-        innerGlow.rotation.x = -Math.PI / 2;
-        innerGlow.position.y = 0.595;
-        g.add(innerGlow);
-        const beam = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.5, 0.5, 60, 16, 1, true),
-          new THREE.ShaderMaterial({
-            uniforms: { uColor: { value: new THREE.Color(0.25, 1.2, 1.8) } },
-            vertexShader: 'varying float vY; void main(){ vY = uv.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-            fragmentShader: 'uniform vec3 uColor; varying float vY; void main(){ float a = pow(1.0 - vY, 2.0) * 0.22; gl_FragColor = vec4(uColor * a, 1.0); }',
-            transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
-          })
-        );
-        beam.position.y = 30;
-        g.add(beam);
-        st.beam = beam;
         st.models = {};
         for (const [id] of BOX_POOL) {
           const m = buildWeaponModel(id).group;
@@ -676,11 +686,8 @@ export class Game {
           st.models[id] = m;
         }
         st.boxState = 'idle';
-        st.label = label('Fortune Crate', `${BOX_PRICE}  ·  random weapon`, '#bfefff');
       }
-      st.label.position.y = d.kind === 'perk' ? 2.7 : d.kind === 'forge' ? 2.75 : 2.1;
-      g.add(st.label);
-      this.world.addCollider({ x: d.x, z: d.z, r: d.kind === 'box' || d.kind === 'forge' ? 0.95 : 0.75, top: 1.4 });
+      this.world.addCollider({ x: d.x, y, z: d.z, r: d.kind === 'box' || d.kind === 'forge' ? 0.95 : 0.75, top: 1.4 });
       this.stations.push(st);
     }
   }
@@ -696,12 +703,14 @@ export class Game {
     const W = this.weapons;
     if (s.kind === 'gate') {
       const g = s.gate.def;
+      if ((this.coop?.size || 1) < g.minPlayers) return { text: `${ZONES[s.gate.b].name} needs ${g.minPlayers} players`, cost: null };
       if (g.round && this.round < g.round) return { text: `${ZONES[s.gate.b].name} — sealed until round ${g.round}`, cost: null };
       return { text: `Open the gate to the ${ZONES[s.gate.b].name}`, cost: g.price };
     }
     if (s.kind === 'ammo') {
       const full = W.inventory.every((w) => w.reserve >= weaponStats(w).reserve);
-      return full ? { text: 'Ammo Cache — your ammo is full', cost: null } : { text: 'Refill all weapons', cost: AMMO_PRICE };
+      return full ? { text: 'Ammo Cache — your ammo is full', cost: null }
+        : { text: s.loft === undefined ? 'Refill all weapons' : 'Observation Locker — refill all weapons', cost: s.price ?? AMMO_PRICE };
     }
     if (s.kind === 'window') {
       return { text: this.repairPoints < REPAIR_CAP ? `Hold to rebuild barrier (+${REPAIR_POINTS} per board)` : 'Hold to rebuild barrier', cost: null };
@@ -733,7 +742,7 @@ export class Game {
     if (!s || this.state !== 'playing') return;
     if (s.kind === 'gate') {
       const g = s.gate;
-      if (g.def.round && this.round < g.def.round) { this.audio.deny?.(); return; }
+      if ((this.coop?.size || 1) < g.def.minPlayers || (g.def.round && this.round < g.def.round)) { this.audio.deny?.(); return; }
       if (!this.spend(g.def.price)) return;
       this.base.openGate(g);
       this.run.gates++;
@@ -744,7 +753,7 @@ export class Game {
     if (s.kind === 'window') return; // hold to rebuild (see update)
     if (s.kind === 'ammo') {
       if (this.weapons.inventory.every((w) => w.reserve >= weaponStats(w).reserve)) return;
-      if (this.spend(AMMO_PRICE)) {
+      if (this.spend(s.price ?? AMMO_PRICE)) {
         this.weapons.refillAll();
         this.audio.pickup?.();
         this.hud.announce('AMMO REFILLED');
@@ -808,17 +817,12 @@ export class Game {
     let nearD = 2.5;
     for (const s of this.stations) {
       const d = Math.hypot(p.x - s.x, p.z - s.z);
-      s.label.material.opacity = THREE.MathUtils.clamp(1 - (d - 10) / 12, 0, 1);
-      if (d < nearD) { near = s; nearD = d; }
-      if (s.display) s.display.rotation.y += dt * 0.8;
-      if (s.orb) {
-        s.orb.rotation.y += dt * 1.5;
-        s.orb.position.y = 2.0 + Math.sin(performance.now() * 0.002) * 0.08;
-      }
+      if (Math.abs(p.y - s.y) < 1.3 && d < nearD) { near = s; nearD = d; }
       if (s.kind === 'box') this.updateBox(s, dt);
-      if (s.kind === 'forge') this.updateForge(s, dt);    }
+      if (s.kind === 'forge') this.updateForge(s, dt);
+    }
     // gates and windows compete with stations for the prompt
-    const bi = this.base.interactable(p);
+    const bi = p.y - this.world.getHeight(p.x, p.z) < 1.3 ? this.base.interactable(p) : null;
     if (bi && bi.d < nearD) near = bi;
     const help = this.coop?.revivePrompt();
     this.nearStation = this.state === 'playing' && !this.downed && !help ? near : null;
@@ -832,7 +836,6 @@ export class Game {
     if (F.t <= 0) {
       F.arm.rotation.z = THREE.MathUtils.damp(F.arm.rotation.z, -0.35, 6, dt);
       F.piece.visible = false;
-      F.halo.scale.setScalar(2.6 + Math.sin(performance.now() * 0.003) * 0.15);
       return;
     }
     F.t -= dt;
@@ -849,7 +852,6 @@ export class Game {
       this.effects.emit(p, { count: 18, color: [2, 0.7, 3.5], speed: 4, size: 0.04, life: 0.45, additive: true, gravity: 7 });
       this.audio.forgeStrike?.();
     }
-    F.halo.scale.setScalar(3.4 + Math.random() * 0.5);
   }
 
   updateBox(s, dt) {
@@ -889,11 +891,10 @@ export class Game {
     } else if (s.boxState === 'closing' && s.t > 0.6) {
       s.boxState = 'idle';
     }
-    s.beam.material.uniforms.uColor.value.setRGB(0.25, 1.2, 1.8).multiplyScalar(s.boxState === 'idle' ? 1 : 2);
   }
 
   // --- per-frame -------------------------------------------------------------
-  update(dt) {
+  update(dt, roundDt = dt) {
     const P = this.player;
     if (this.state === 'dying') {
       this.deathT += dt;
@@ -902,6 +903,8 @@ export class Game {
         this.state = 'gameover';
         const stats = this.summary();
         const outcome = this.profile?.record(stats) || { records: {}, unlocked: [] };
+        this.reset();
+        this.state = 'gameover';
         this.onGameOver?.({ ...stats, ...outcome });
       }
     }
@@ -913,16 +916,30 @@ export class Game {
       if (this.coop && !this.coop.authority) {
         // the host runs the rounds
       } else if (this.intermission > 0) {
-        this.intermission -= dt;
+        this.intermission -= roundDt;
         if (this.intermission <= 0) this.startRound(this.round + 1);
       } else {
-        this.spawnTimer -= dt;
-        if (this.toSpawn > 0 && this.spawnTimer <= 0 && this.zombies.aliveCount < this.maxAlive(this.round)) {
-          if (this.spawnZombie()) this.toSpawn--;
-          this.spawnTimer = this.spawnInterval(this.round);
+        this.roundTime = Math.max(0, this.roundTime - roundDt);
+        if (this.roundTime === 0) {
+          this.endRound();
+        } else {
+          if (this.roundTime <= Math.min(30, this.roundDuration() / 4) && !this.lastStand) {
+            this.lastStand = true;
+            this.spawnTimer = Math.min(this.spawnTimer, 1);
+            this.hud.announce('FINAL SURGE');
+            this.audio.finalSurge?.();
+          }
+          this.spawnTimer -= dt;
+          if (this.spawnTimer <= 0 && this.zombies.aliveCount < this.maxAlive(this.round)) {
+            this.spawnZombie();
+            this.spawnTimer = this.spawnInterval(this.round);
+          }
+          this.updateCamping(dt);
         }
-        if (this.toSpawn === 0 && this.zombies.aliveCount === 0) this.endRound();
       }
+      const resting = this.intermission > 0;
+      this.hud.setRoundTime(resting ? this.intermission : this.roundTime, resting, this.lastStand,
+        resting ? (this.round ? SOLO.intermission : 8) : this.roundDuration());
 
       // health regen
       this.regenDelay -= dt;
@@ -961,7 +978,7 @@ export class Game {
       pu.ring.rotation.y += dt * 1.2;
       pu.mesh.position.y += Math.sin(pu.t * 3) * 0.003;
       pu.mesh.visible = pu.t < 20 || Math.sin(pu.t * 18) > -0.2;
-      const d = Math.hypot(P.pos.x - pu.mesh.position.x, P.pos.z - pu.mesh.position.z);
+      const d = Math.hypot(P.pos.x - pu.mesh.position.x, P.pos.y + 1.1 - pu.mesh.position.y, P.pos.z - pu.mesh.position.z);
       if ((d < 1.6 && P.alive && !this.downed) || pu.t > 26) {
         if (pu.t <= 26) {
           if (this.coop) this.coop.takePowerup(pu);
@@ -973,7 +990,7 @@ export class Game {
     }
 
     this.updateStations(dt);
-    this.base.update(dt, this.round);
+    this.base.update(dt, this.round, this.coop?.size || 1);
     this.base.updateTorches(dt, 1 - this.world.day, P.pos);
 
     // Hold E at a broken window to nail boards back up (one every 0.75 s).
@@ -987,10 +1004,8 @@ export class Game {
           this.coop.repair(ns.win);
         } else if (!ns.win.busy && this.base.repairBoard(ns.win)) {
           this.run.boards++;
-          if (this.repairPoints < REPAIR_CAP) {
-            this.repairPoints += REPAIR_POINTS;
-            this.addPoints(REPAIR_POINTS);
-          }
+          const points = this.repairReward();
+          if (points) this.addPoints(points);
         }
       }
     } else {
@@ -1015,7 +1030,8 @@ export class Game {
       const d = weaponStats(w);
       this.hud.setAmmo(d.name, w.mag, w.reserve, d.mag, this.weapons.state === 'reloading');
     }
-    this.audio.setDanger?.(this.state === 'playing' ? Math.min(1, this.zombies.aliveCount / 10) : 0,
-      this.state === 'playing' && this.health / this.maxHealth < 0.4);
+    const inRound = this.state === 'playing' && this.intermission <= 0;
+    const pressure = inRound ? Math.min(1, this.zombies.aliveCount / 16 + this.round / 40 + (this.lastStand ? 0.3 : 0)) : 0;
+    this.audio.setDanger?.(pressure, this.state === 'playing' ? this.health / this.maxHealth : 1);
   }
 }

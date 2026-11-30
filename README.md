@@ -25,9 +25,9 @@ page provides the Windows installer. A native mobile installer is unavailable.
   and climb through. Hold **E** at a broken window to nail boards back up
   (+10 points each, up to 400 per round). Gates open new compounds:
   **Orchard** (750), **Quarry** (1000), **Chapel Ruins** (1250, sealed until
-  round 5) and **Watchtower** (1500, sealed until round 8). Each holds a gun
-  crate, an ammo cache, three hidden coins and (most) a perk, and adds more
-  windows for the dead to use (3 in the camp, 2 in each compound). A walker
+  round 5) and **Watchtower** (1500, sealed until round 8). Teams of two,
+  three and four can open the Supply Depot, Radio Relay and Field Infirmary,
+  respectively. Barricade damage carries through the break. A walker
   needs about 13 s to clear a window; holding E puts a board back every 0.4 s.
   Zombies route through open gates to reach you. Layout: `js/layout.js`.
 - **Gore and hit reactions** — shots leave wounds where they land, heads
@@ -46,17 +46,26 @@ page provides the Windows installer. A native mobile installer is unavailable.
   lunge): back off in time and the swing misses. Big hits stagger them.
 - **Movement** — walk, or sprint on a stamina bar (about 4.5 s). Aiming or
   firing cancels a sprint instantly. A red arc shows where hits come from.
+- **Round timer** starts at one minute and adds 25 seconds every round.
+  Enemies arrive throughout the round. The surge lasts up to 30 seconds.
+  Repair windows and restock during the 22-second break.
+  Staying within four metres of the same spot triggers a fog warning after
+  45 seconds and damage after 60 seconds.
 - **Points** — 10 per hit, 60 per kill, 100 per headshot kill, 130 per melee
-  kill; coins on the island are worth 250. You start with 500.
-- **Weapons** — every compound has its own gun crate: Vandal SMG (camp),
+  kill. You start with 500.
+- **Weapons** — buy weapons from wall racks: Vandal SMG (camp),
   Brute 12 shotgun (Orchard), Warden AR (Quarry), Longbow DMR — a scoped
   semi-auto marksman rifle (Chapel Ruins) — and Hailstorm LMG (Watchtower).
   The P-11 Sidearm is your starter; the Plasma Caster (splash damage) only
-  comes from the **Fortune Crate** (950, random weapon; find it by its light
-  beam). Carry two at a time. You carry up to 500 spare rounds for every gun;
-  the SMG and AR hold 85 per magazine, the LMG 100.
-- **Ammo** — buy a gun's crate again for its ammo (half price), or use the
-  **Ammo Cache** in every compound (500 points, refills all your weapons).
+  comes from the wall-side **Fortune Crate** (950, random weapon).
+  Carry two weapons at a time. Magazine and reserve sizes vary by weapon.
+- **Ammo** — revisit a weapon's wall rack for its ammo (half price), or use
+  a wall-mounted **Ammo Cache** (500 points, refills all your weapons).
+- **Buildings** — covered shelters break up the courtyards. The camp and
+  orchard have upper floors with stairs at both ends. Zombies can follow you
+  upstairs. The camp loft has a 325-point ammo locker. The Orchard loft
+  has the only Surveyor Precision Rifle rack. From round 5, a second gate
+  connects the camp to the Chapel.
 - **Night** — torches burn beside every window and on every gate, lighting
   the zombies as they tear at the boards.
 - **Perk shrines** — Iron Hide (camp: 250 max health), Quick Hands (Orchard:
@@ -81,10 +90,24 @@ page provides the Windows installer. A native mobile installer is unavailable.
 - **Feel** — recoil, aim-down-sights zoom, sprint pose, hitmarkers, damage
   numbers, headshot decapitations, blood/dirt particles, tracers, muzzle
   flashes, a weapon flashlight at night, low-health vignette and heartbeat,
-  spatial zombie groans, and round start/end stingers.
+  spatial zombie groans, and audio cues for round transitions and the final
+  surge. The heartbeat speeds up as health falls.
 - **Controls** — WASD, Shift sprint, Space jump, left click shoot, right
   click aim, R reload, 1/2 or wheel switch, V melee, E buy / open gate,
   hold E rebuild a window, Esc pause.
+
+## Local tests before pushing
+
+Double-click **Test Nightfall Island.bat**, or run `python tests/run_tests.py`
+from the project folder. The suite uses Node.js 24+ and Brave or Chromium.
+It checks 128 island seeds, controller mappings, multiplayer room rules,
+the release package, and gameplay in the browser. Run `--quick` to skip
+the browser, or pass `--browser PATH` to use another Chromium executable.
+
+Solo games, daily runs and new multiplayer lobbies generate fresh layouts.
+The generator changes the room graph, gates, loot, stairs and barricades.
+Everyone in a lobby uses the same map seed. For testing, add
+`?seed=220517` to the local URL to reproduce a solo island.
 
 ## The Forge, sound and progression
 
@@ -142,11 +165,9 @@ fringing — strength under Settings › Display › Cinematic grading).
   lights and the environment map follow. At night you raise a lantern
   (flickering light plus a soft volumetric beam).
 - **Post-processing** — MSAA, SSAO, bloom, god rays, ACES/AgX tone mapping.
-- **Coins** — 12 coins (250 points each) are hidden in the locked
-  compounds. The minimap shows the island, the walls, gates (amber =
-  buyable, grey = sealed) and windows (green to red as boards come off).
+- **Minimap** shows walls, gates and remaining window boards.
 - **Procedural audio** — wind, birds by day, crickets by night, footsteps
-  by surface (grass / sand / rock / snow / water), splashes, coin chime.
+  by surface (grass / sand / rock / snow / water), and splashes.
 
 ## Menu and settings
 
@@ -186,11 +207,9 @@ rooms are temporary and close after ten minutes with no connected players.
 See `PUBLISHING.txt` for the one-time website setup.
 
 For LAN play, run `start.bat`, choose **Multiplayer**, and then **Host game**
-or **Join with code**. Like a self-hosted Minecraft world, the LAN host keeps all
-the data in `worlds/<name>/world.json`: opened gates, collected coins and
-each player's points, guns, perks and position, matched by name (so anyone
-with the code can play as an offline player by typing their name). Up to 4
-players; chat with T or Enter.
+or **Join with code**. Up to four players can join before the host starts.
+A run ends if the team is overrun or the host leaves. The next game starts
+in a fresh lobby. Chat with T or Enter.
 
 - After hosting, use **Copy invite link** to share the host's LAN address,
   port, and short world key. Friends open the link in a browser and enter their name.
@@ -263,7 +282,7 @@ js/weapons.js      weapon stats, firing/recoil/ADS/reload, viewmodel animation
 js/gunmodels.js    detailed gun models, gloved hands/arms, weapon materials
 js/zombies.js      zombie models, animation, AI, hit volumes
 js/effects.js      particles, tracers, explosion flashes
-js/world.js        terrain, water, vegetation, rocks, coins, sky, day/night
+js/world.js        terrain, water, vegetation, rocks, sky, day/night
 js/textures.js     procedural tileable textures + normal maps
 js/models.js       procedural trees, rocks, grass, flowers, coin
 js/materials.js    terrain splat shader, water, sky dome, wind/grass shaders

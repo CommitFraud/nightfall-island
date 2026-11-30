@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Buildings, buildingGround } from './buildings.js';
 import { fbm, mulberry32 } from './noise.js';
 import { createTextures } from './textures.js';
 import { ZONES, WALLS, WALL_H, SILL_H, zoneDistance, nearKeepClear } from './layout.js';
@@ -6,7 +7,7 @@ import {
   createTerrainMaterial, createSkyMaterial, createWaterMaterial, addWind, createGrassMaterial, createRockMaterial
 } from './materials.js';
 import {
-  makeBroadleaf, makePine, makeBush, makeRock, makeGrassBlade, makeFlower, makeCoin, foliageTextures
+  makeBroadleaf, makePine, makeBush, makeRock, makeGrassBlade, makeFlower, foliageTextures
 } from './models.js';
 
 const SIZE = 400;          // world is SIZE x SIZE units
@@ -133,22 +134,39 @@ void main() {
 
 // Sky palettes (zenith / horizon) blended by sun elevation.
 const PAL = {
-  day: { z: new THREE.Color(0x2c6bd0), h: new THREE.Color(0xa9d2f2) },
-  dusk: { z: new THREE.Color(0x2b3a6c), h: new THREE.Color(0xf29a5e) },
-  night: { z: new THREE.Color(0x02040c), h: new THREE.Color(0x0a1229) }
+  day: { z: new THREE.Color(0x4075a0), h: new THREE.Color(0xc5dce2) },
+  dusk: { z: new THREE.Color(0x303a55), h: new THREE.Color(0xc48e6f) },
+  night: { z: new THREE.Color(0x050b15), h: new THREE.Color(0x172832) }
 };
 const SUN_LOW = new THREE.Color(0xff9a55);
 const SUN_HIGH = new THREE.Color(0xfff3e0);
+const STORM_HORIZON = new THREE.Color(0x8a9caa);
+const STORM_ZENITH = new THREE.Color(0x343f52);
+const AMBER_HORIZON = new THREE.Color(0xeab388);
+
+function courtyardPaving(x, z) {
+  if (buildingGround(x, z)) return 1;
+  const camp = ZONES[0];
+  const inCamp = Math.min(x - camp.x0, camp.x1 - x, z - camp.z0, camp.z1 - z);
+  const track = 1 - smoothstep(1.2, 2.5, Math.min(Math.abs(x), Math.abs(z)));
+  if (inCamp > 0) return track * smoothstep(0, 1, inCamp);
+  return 0;
+}
 
 export class World {
   constructor(seed = 20261127) {
-    this.rand = mulberry32(seed);
+    this.seed = seed >>> 0;
+    this.rand = mulberry32(this.seed);
+    const terrain = mulberry32(this.seed ^ 0xb83fa12e);
+    this.terrainX = (terrain() - 0.5) * 3400;
+    this.terrainZ = (terrain() - 0.5) * 3400;
+    this.coastPhase = terrain() * Math.PI * 2;
+    this.coastStretch = 0.91 + terrain() * 0.18;
+    this.relief = 17 + terrain() * 12;
+    this.weather = Math.floor(terrain() * 3);
     this.trees = [];     // { x, z, r } (minimap + collisions)
     this.rocks = [];     // { x, z }   (minimap)
     this.colliders = []; // { x, z, r } everything the player bumps into
-    this.coins = [];     // { mesh, spin, baseY, phase }
-    this.coinTotal = 0;
-    this.collected = 0;
     this.timeOfDay = 0.22; // 0..1, 0 = sunrise
     this.dayLength = 240;  // seconds for a full day/night cycle
     this.freezeTime = false;
@@ -168,17 +186,22 @@ export class World {
 
   // Shared height function: the terrain mesh and the player both use this.
   getHeight(x, z) {
-    let h = (fbm(x, z) - 0.9) * 16;
+    let h = (fbm(x + this.terrainX, z + this.terrainZ) - 0.9) * this.relief;
     // Flatten the spawn area so the player starts on gentle ground.
     const d = Math.hypot(x, z);
     const t = smoothstep(0, 1, Math.min(1, Math.max(0, (d - 12) / 40)));
     h *= t;
     // Level the walled compounds (gentle ground inside, banks outside).
-    const zf = 1 - smoothstep(0, 9, zoneDistance(x, z));
+    const edgeDistance = zoneDistance(x, z);
+    const zf = 1 - smoothstep(0, 9, edgeDistance);
     h *= 1 - 0.85 * zf;
+    const dryEdge = 1 - smoothstep(4.6, 8, edgeDistance);
+    h = THREE.MathUtils.lerp(h, Math.max(h, WATER_LEVEL + 1.6), dryEdge);
     // Island: the land sinks into the sea toward the world's edge.
-    const e = Math.pow(Math.pow(Math.abs(x), 4) + Math.pow(Math.abs(z), 4), 0.25);
-    const fall = smoothstep(150, 199, e);
+    const angle = Math.atan2(z, x);
+    const bays = Math.cos(angle * 3 + this.coastPhase) * 15 + Math.cos(angle * 7 - this.coastPhase) * 7;
+    const e = Math.hypot(x, z * this.coastStretch) + bays;
+    const fall = smoothstep(130, 181, e);
     return h + (-11 - h) * fall;
   }
 
@@ -191,6 +214,7 @@ export class World {
 
   // Terrain layer weights [grass, sand, rock, snow] (shared by mesh + grass field).
   splatAt(x, z, h = this.getHeight(x, z)) {
+    if (courtyardPaving(x, z) > 0.8) return [0, 0, 1, 0];
     const slope = this.slopeAt(x, z);
     const n = fbm(x * 3.1 + 40, z * 3.1 - 70) / 1.87;
     const sSnow = smoothstep(9.3, 11.3, h + (n - 0.5) * 3);
@@ -202,6 +226,7 @@ export class World {
 
   surfaceAt(x, z) {
     const h = this.getHeight(x, z);
+    if (courtyardPaving(x, z) > 0.6) return 'rock';
     if (h < WATER_LEVEL - 0.3) return 'water';
     if (h < WATER_LEVEL + 1.1) return 'sand';
     if (h > 10.5) return 'snow';
@@ -253,11 +278,14 @@ export class World {
     this.setShadowQuality(2);
 
     this.buildTerrain(scene, tex);
+    this.buildCourtyardDetail(scene);
     this.buildWater(scene, tex);
     this.buildVegetation(scene, tex);
     this.buildRocks(scene, tex);
+    this.buildSeaStacks(scene);
+    this.buildGrid();
+    this.buildings = new Buildings(scene, this, tex);
     this.buildGrass(scene);
-    this.buildCoins(scene);
     this.buildSkyObjects(scene, tex);
   }
 
@@ -267,6 +295,7 @@ export class World {
     const pos = geo.attributes.position;
     const colors = new Float32Array(pos.count * 3);
     const splat = new Float32Array(pos.count * 4);
+    const paving = new Float32Array(pos.count);
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
       const z = pos.getZ(i);
@@ -275,6 +304,7 @@ export class World {
       const w = this.splatAt(x, z, h);
       const sGrass = w[0];
       splat.set(w, i * 4);
+      paving[i] = courtyardPaving(x, z);
 
       // Macro tint: large-scale brightness/hue drift breaks up tiling.
       const m = fbm(x * 1.3 + 300, z * 1.3 - 200) / 1.87;
@@ -286,6 +316,7 @@ export class World {
     }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.setAttribute('splat', new THREE.BufferAttribute(splat, 4));
+    geo.setAttribute('paving', new THREE.BufferAttribute(paving, 1));
     geo.computeVertexNormals();
     this.terrainMat = createTerrainMaterial(tex, WATER_LEVEL);
     const terrain = new THREE.Mesh(geo, this.terrainMat);
@@ -293,6 +324,65 @@ export class World {
     terrain.castShadow = true;
     scene.add(terrain);
     this.terrain = terrain;
+  }
+
+  buildCourtyardDetail(scene) {
+    const random = mulberry32(7205);
+    const stones = [];
+    const camp = ZONES[0];
+    for (let i = 0; i < 850; i++) {
+      const x = THREE.MathUtils.lerp(camp.x0, camp.x1, random());
+      const z = THREE.MathUtils.lerp(camp.z0, camp.z1, random());
+      const path = courtyardPaving(x, z);
+      if (path < 0.18 || path > 0.86) continue;
+      stones.push([x, z, random()]);
+    }
+    const gravel = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0),
+      new THREE.MeshStandardMaterial({ roughness: 0.96 }), stones.length);
+    const shape = new THREE.Object3D();
+    stones.forEach(([x, z, shade], i) => {
+      const size = 0.035 + random() * 0.085;
+      shape.position.set(x, this.getHeight(x, z) + size * 0.19, z);
+      shape.rotation.set(random() * 0.7, random() * Math.PI * 2, random() * 0.5);
+      shape.scale.set(size, size * 0.44, size * (0.6 + random() * 0.6));
+      shape.updateMatrix();
+      gravel.setMatrixAt(i, shape.matrix);
+      gravel.setColorAt(i, new THREE.Color(0x5b5549).lerp(new THREE.Color(0x9a9482), shade));
+    });
+    gravel.receiveShadow = true;
+    scene.add(gravel);
+  }
+
+  buildSeaStacks(scene) {
+    const random = mulberry32(this.seed ^ 0x2cc11a09);
+    const outcrops = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.72, 1, 1, 6, 1),
+      this.rockMat, 56);
+    const rock = new THREE.Object3D();
+    for (let i = 0; i < 8; i++) {
+      const bearing = this.coastPhase + i * Math.PI / 4 + random() * 0.24;
+      const radius = 130 + random() * 30;
+      const x = Math.cos(bearing) * radius;
+      const z = Math.sin(bearing) * radius / this.coastStretch;
+      const crest = 7 + random() * 12;
+      for (let j = 0; j < 7; j++) {
+        const theta = j * Math.PI * 2 / 7;
+        const sx = x + Math.cos(theta) * (1.8 + random() * 4);
+        const sz = z + Math.sin(theta) * (1.8 + random() * 4);
+        const ground = this.getHeight(sx, sz);
+        const height = crest * (0.34 + random() * 0.66);
+        const width = 1.2 + random() * 2.3;
+        rock.position.set(sx, ground + height / 2 - 0.35, sz);
+        rock.rotation.set((random() - 0.5) * 0.18, theta, (random() - 0.5) * 0.18);
+        rock.scale.set(width, height, width * (0.8 + random() * 0.35));
+        rock.updateMatrix();
+        outcrops.setMatrixAt(i * 7 + j, rock.matrix);
+        const shade = 0.68 + random() * 0.38;
+        outcrops.setColorAt(i * 7 + j, new THREE.Color(shade, shade, shade));
+        this.colliders.push({ x: sx, z: sz, r: width * 0.75, y: ground - 0.35, top: height });
+      }
+    }
+    outcrops.receiveShadow = true;
+    scene.add(outcrops);
   }
 
   buildWater(scene, tex) {
@@ -529,7 +619,6 @@ export class World {
   // the player at a constant cost.
   buildGrass(scene) {
     const r = this.rand;
-    this.buildGrid();
 
     const N = SEGMENTS + 1; // texel centres line up with terrain vertices
     const field = new Uint16Array(N * N * 4);
@@ -600,7 +689,7 @@ export class World {
       for (let k = 0; k < 22 && fp.length < FLOWER_MAX; k++) {
         const x = cx + (r() - 0.5) * 5;
         const z = cz + (r() - 0.5) * 5;
-        if (this.blocked(x, z, 0.2)) continue;
+        if (courtyardPaving(x, z) > 0.25 || this.blocked(x, z, 0.2)) continue;
         fp.push({ x, y: this.getHeight(x, z) - 0.02, z, s: 0.7 + r() * 0.6, yaw: r() * Math.PI * 2, c: pc });
       }
     }
@@ -625,59 +714,6 @@ export class World {
       scene.add(m);
     }
     this.flowerMax = fp.length;
-  }
-
-  buildCoins(scene) {
-    const r = this.rand;
-    const geo = makeCoin();
-    this.coinMat = new THREE.MeshStandardMaterial({
-      color: 0xffc23d,
-      metalness: 1.0,
-      roughness: 0.28,
-      emissive: 0xff9a1a,
-      emissiveIntensity: 0.12
-    });
-    // Soft additive halo so coins can be spotted from a distance.
-    const cv = document.createElement('canvas');
-    cv.width = cv.height = 64;
-    const g = cv.getContext('2d');
-    const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-    grd.addColorStop(0, 'rgba(255,220,140,0.9)');
-    grd.addColorStop(0.35, 'rgba(255,180,60,0.35)');
-    grd.addColorStop(1, 'rgba(255,160,40,0)');
-    g.fillStyle = grd;
-    g.fillRect(0, 0, 64, 64);
-    const glowTex = new THREE.CanvasTexture(cv);
-    glowTex.colorSpace = THREE.SRGBColorSpace;
-    const glowMat = new THREE.SpriteMaterial({
-      map: glowTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.3
-    });
-
-    // Three coins hidden in each compound you can unlock (none in the camp):
-    // a reward for opening new areas.
-    const spots = [];
-    for (const zr of ZONES.slice(1)) for (let k = 0; k < 3; k++) spots.push(zr);
-    for (const zr of spots) {
-      let x, z, h;
-      let tries = 0;
-      do {
-        x = zr.x0 + 3 + r() * (zr.x1 - zr.x0 - 6);
-        z = zr.z0 + 3 + r() * (zr.z1 - zr.z0 - 6);
-        h = this.getHeight(x, z);
-      } while ((this.blocked(x, z, 0.8) || nearKeepClear(x, z, 2) ||
-        this.coins.some((c) => Math.hypot(c.mesh.position.x - x, c.mesh.position.z - z) < 6)) && tries++ < 300);
-      const group = new THREE.Group();
-      const coin = new THREE.Mesh(geo, this.coinMat);
-      coin.castShadow = true;
-      const glow = new THREE.Sprite(glowMat);
-      glow.scale.setScalar(2.2);
-      group.add(coin, glow);
-      const baseY = h + 1.0;
-      group.position.set(x, baseY, z);
-      scene.add(group);
-      this.coins.push({ mesh: group, spin: coin, baseY, phase: r() * Math.PI * 2 });
-    }
-    this.coinTotal = this.coins.length;
   }
 
   buildSkyObjects(scene, tex) {
@@ -789,6 +825,11 @@ export class World {
     return out;
   }
 
+  floorAt(pos) {
+    const ground = this.getHeight(pos.x, pos.z);
+    return this.buildings?.floorAt(pos.x, pos.z, pos.y, ground) ?? ground;
+  }
+
   addCollider(c) {
     this.colliders.push(c);
     const k = `${Math.floor(c.x / this.gridCell)},${Math.floor(c.z / this.gridCell)}`;
@@ -879,8 +920,8 @@ export class World {
     if (old) old.dispose();
   }
 
-  // Advance day/night, coins, clouds. Returns coins collected this frame.
-  update(dt, playerPos, camera, allowCollect = true) {
+  // Advance day/night and clouds.
+  update(dt, playerPos, camera) {
     this.clock += dt;
     if (!this.freezeTime) this.timeOfDay = (this.timeOfDay + dt / this.dayLength) % 1;
     const angle = this.timeOfDay * Math.PI * 2;
@@ -898,7 +939,7 @@ export class World {
     this.sun.shadow.autoUpdate = this.sun.intensity > 0.01;
     // Nights stay dark but readable: a cool ambient floor so silhouettes and
     // movement are visible away from the torches.
-    this.hemi.intensity = 0.2 + 0.2 * day;
+    this.hemi.intensity = (this.weather === 1 ? 0.31 : 0.24) + 0.18 * day;
     this.hemi.color.setRGB(0.4 + 0.12 * day, 0.55 + 0.14 * day, 1); // day = the original 0xbfd8ff
 
     // Sky gradient: night -> dusk -> day.
@@ -910,6 +951,14 @@ export class World {
       const t = smoothstep(-0.3, 0, elev);
       this.zenith.copy(PAL.night.z).lerp(PAL.dusk.z, t);
       this.horizon.copy(PAL.night.h).lerp(PAL.dusk.h, t);
+    }
+    if (this.weather === 1) {
+      this.horizon.lerp(STORM_HORIZON, day * 0.40);
+      this.zenith.lerp(STORM_ZENITH, day * 0.42);
+      this.sun.intensity *= 0.77;
+    } else if (this.weather === 2) {
+      this.horizon.lerp(AMBER_HORIZON, day * 0.32);
+      this.sun.color.lerp(AMBER_HORIZON, day * 0.24);
     }
     this.fog.color.copy(this.horizon);
 
@@ -954,23 +1003,6 @@ export class World {
       this.envTod = this.timeOfDay;
     }
 
-    // Coins: spin, bob, collect.
-    let collectedNow = 0;
-    for (let i = this.coins.length - 1; i >= 0; i--) {
-      const c = this.coins[i];
-      c.spin.rotation.y += dt * 2.4;
-      c.mesh.position.y = c.baseY + Math.sin(this.clock * 2 + c.phase) * 0.15;
-      const dx = c.mesh.position.x - playerPos.x;
-      const dz = c.mesh.position.z - playerPos.z;
-      const dy = c.mesh.position.y - (playerPos.y + 0.9);
-      if (allowCollect && dx * dx + dz * dz < 1.6 && Math.abs(dy) < 1.6) {
-        c.mesh.parent.remove(c.mesh);
-        this.coins.splice(i, 1);
-        collectedNow++;
-      }
-    }
-    this.collected += collectedNow;
-
     // Clouds follow the player.
     this.cloudPlane.position.set(playerPos.x, 110, playerPos.z);
     const cu = this.cloudUniforms;
@@ -993,8 +1025,7 @@ export class World {
 
     // Wind time + distance fog that thickens at night.
     this.shared.time.value = this.clock;
-    this.fog.density = (0.0016 + 0.003 * (1 - day)) * this.fogStrength;
+    this.fog.density = (0.0022 + (this.weather === 1 ? 0.0014 : 0) + 0.003 * (1 - day)) * this.fogStrength;
 
-    return collectedNow;
   }
 }

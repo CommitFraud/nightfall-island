@@ -4,16 +4,29 @@ import { WATER_LEVEL } from './world.js';
 const UP = new THREE.Vector3(0, 1, 0);
 const EYE = 1.7;           // camera height above the feet
 const WALK = 4.6;          // m/s
-const RUN = 7.6;
+const RUN = 7.2;
+const CROUCH_EYE = 1.13;
 const SPRINT_TIME = 4.5;   // seconds of sprint on a full stamina bar
 const STAMINA_REGEN = 3.2; // seconds to refill from empty
 const SWIM = 3.2;
-const GRAVITY = 26;
-const JUMP_IMPULSE = 8.5;
+const GRAVITY = 23;
+const JUMP_IMPULSE = 7.0;
 const WORLD_LIMIT = 195;   // keep the player inside the terrain mesh
 const FLOAT_Y = WATER_LEVEL - 1.35; // feet height when swimming (head above water)
 
 export class Player {
+  grabTime = 0;
+  grabX = 0;
+  grabZ = 0;
+
+  grabbed(from) {
+    if (this.grabTime > 0) return;
+    this.grabTime = 0.58;
+    this.grabX = from.x;
+    this.grabZ = from.z;
+    this.shake = Math.max(this.shake, 0.2);
+  }
+
   constructor(camera, world, dom) {
     this.camera = camera;
     this.world = world;
@@ -43,6 +56,8 @@ export class Player {
     this.planarSpeed = 0;
     this.running = false;
     this.aiming = false;      // aiming (or trying to) cancels sprint
+    this.crouched = false;
+    this.stanceEye = EYE;
     this.sprintBlock = 0;     // seconds sprint is suppressed (e.g. after firing)
     this.stamina = 1;         // 0..1
     this.staminaDelay = 0;
@@ -63,7 +78,7 @@ export class Player {
     this.swayX = 0;
     this.swayY = 0;
     dom.ownerDocument.addEventListener('mousemove', (e) => {
-      if (dom.ownerDocument.pointerLockElement !== dom) return;
+      if (!this.mouseLookEnabled?.() || (dom.ownerDocument.pointerLockElement !== dom && e.target !== dom)) return;
       // Some browsers emit a huge spike right after locking; ignore it.
       this.look(Math.max(-250, Math.min(250, e.movementX)), Math.max(-250, Math.min(250, e.movementY)));
     });
@@ -71,14 +86,18 @@ export class Player {
     this.buildLantern(camera);
   }
 
-  look(dx, dy, sensitivity = this.sensitivity, invertY = this.invertY) {
+  look(dx, dy, sensitivity = this.sensitivity, invertY = this.invertY, lookScale = this.lookScale) {
+    const scale = 0.0022 * sensitivity * lookScale;
+    this.turn(dx * scale, dy * scale, invertY, dx * 0.00025, dy * 0.00025);
+  }
+
+  turn(yaw, pitch, invertY, swayX = yaw * 0.114, swayY = pitch * 0.114) {
     if (!this.alive) return;
-    const k = 0.0022 * sensitivity * this.lookScale;
-    this.yaw -= dx * k;
-    this.pitch -= dy * k * (invertY ? -1 : 1);
+    this.yaw -= yaw;
+    this.pitch -= pitch * (invertY ? -1 : 1);
     this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch));
-    this.swayX += dx * 0.00025;
-    this.swayY += dy * 0.00025;
+    this.swayX += swayX;
+    this.swayY += swayY;
   }
 
   buildLantern(camera) {
@@ -191,10 +210,16 @@ export class Player {
     const f = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) - (motion?.y || 0);
     const s = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) + (motion?.x || 0);
     const shift = keys.has('ShiftLeft') || keys.has('ShiftRight');
+    const crouchInput = !!(motion?.crouch || keys.has('KeyC'));
+    const lowCeiling = this.crouched && this.world.buildings.ceilingAt(this.pos.x, this.pos.z,
+      this.pos.y + CROUCH_EYE) < this.pos.y + EYE + 0.04;
+    this.crouched = !this.swimming && (crouchInput || lowCeiling);
+    const eye = this.crouched ? CROUCH_EYE : EYE;
+    this.stanceEye = THREE.MathUtils.damp(this.stanceEye, eye, 14, dt);
     // Sprint: forward only, not while aiming, limited by stamina.
     this.sprintBlock = Math.max(0, this.sprintBlock - dt);
     const wantsRun = (motion ? motion.sprint : this.alwaysRun ? !shift : shift) && f > 0;
-    const running = wantsRun && !this.aiming && this.sprintBlock <= 0 && !this.exhausted && !this.swimming;
+    const running = wantsRun && f > 0.48 && !this.crouched && !this.aiming && this.sprintBlock <= 0 && !this.exhausted && !this.swimming;
     this.running = running;
     if (running && this.planarSpeed > 1) {
       this.stamina = Math.max(0, this.stamina - dt / (SPRINT_TIME * this.sprintMult));
@@ -205,7 +230,8 @@ export class Player {
       if (this.staminaDelay <= 0) this.stamina = Math.min(1, this.stamina + dt / STAMINA_REGEN);
       if (this.exhausted && this.stamina > 0.35) this.exhausted = false;
     }
-    let speed = (running ? RUN : WALK) * this.speedMult * this.moveScale;
+    let speed = (running ? RUN : WALK * (motion?.walkScale ?? 1)) * this.speedMult * this.moveScale;
+    if (this.crouched) speed *= 0.55;
     if (this.swimming) speed = SWIM;
 
     let tx = (this._dir.x * f + this._right.x * s) * speed;
@@ -216,10 +242,20 @@ export class Player {
       tz = (tz / len) * speed;
     }
 
-    const k = 1 - Math.exp(-(this.swimming ? 4 : 12) * dt);
+    const acceleration = this.swimming ? 4 : !this.grounded ? 3.2 : running ? 7 : len < 0.01 ? 14 : 10;
+    const k = 1 - Math.exp(-acceleration * dt);
     this.vel.x += (tx - this.vel.x) * k;
     this.vel.z += (tz - this.vel.z) * k;
 
+    if (this.grabTime > 0 && this.alive) {
+      this.grabTime -= dt;
+      const dx = this.grabX - this.pos.x, dz = this.grabZ - this.pos.z;
+      const distance = Math.hypot(dx, dz);
+      const pull = Math.min(3.2, Math.max(0, distance - 0.45) * 5) / Math.max(0.01, distance);
+      this.vel.x = this.vel.x * 0.28 + dx * pull;
+      this.vel.z = this.vel.z * 0.28 + dz * pull;
+    }
+    const oldX = this.pos.x, oldZ = this.pos.z;
     this.pos.x += this.vel.x * dt;
     this.pos.z += this.vel.z * dt;
     this.pos.x = Math.min(WORLD_LIMIT, Math.max(-WORLD_LIMIT, this.pos.x));
@@ -227,6 +263,7 @@ export class Player {
 
     // Push out of trunks and boulders.
     for (const t of this.world.colliders) {
+      if (t.y !== undefined && (this.pos.y >= t.y + t.top - 0.01 || this.pos.y + eye <= t.y)) continue;
       const dx = this.pos.x - t.x;
       const dz = this.pos.z - t.z;
       const min = t.r + 0.4;
@@ -239,15 +276,29 @@ export class Player {
     }
     // Compound walls, windows and closed gates.
     this.world.pushOutWalls?.(this.pos, 0.4);
+    this.world.buildings.blockStairSides(this.pos, oldX, oldZ, 0.35);
 
     // Walk on the heightmap; float in deep water.
     const terrainY = this.world.getHeight(this.pos.x, this.pos.z);
-    const groundY = Math.max(terrainY, FLOAT_Y);
+    const groundY = Math.max(this.world.floorAt(this.pos), FLOAT_Y);
     this.swimming = terrainY < FLOAT_Y;
-    if ((keys.has('Space') || motion?.jump) && this.grounded) this.velY = this.swimming ? 4 : JUMP_IMPULSE;
+    const onStairs = this.world.buildings.onStairs(this.pos, groundY);
+    const pressedJump = keys.has('Space') || !!motion?.jump;
+    const jump = pressedJump && (!this.jumpHeld || this.swimming) && this.grounded && !this.crouched;
+    this.jumpHeld = pressedJump;
+    const stepDown = onStairs && this.grounded && !jump && this.pos.y - groundY <= 0.34;
+    if (jump) this.velY = this.swimming ? 4 : JUMP_IMPULSE;
     this.velY -= GRAVITY * dt;
+    const previousY = this.pos.y;
     this.pos.y += this.velY * dt;
-    if (this.pos.y <= groundY) {
+    if (this.velY > 0) {
+      const ceiling = this.world.buildings.ceilingAt(this.pos.x, this.pos.z, previousY + eye);
+      if (this.pos.y + eye > ceiling) {
+        this.pos.y = ceiling - eye;
+        this.velY = 0;
+      }
+    }
+    if (this.pos.y <= groundY || stepDown) {
       if (!this.grounded && this.airTime > 0.12 && this.onLand) this.onLand(this.swimming);
       this.pos.y = groundY;
       this.velY = 0;
@@ -273,9 +324,13 @@ export class Player {
 
     if (this.grounded && planar > 0.5) this.bobPhase += planar * dt * 1.9;
     const bobAmt = this.headBob ? 1 : 0;
-    const bob = this.grounded ? Math.sin(this.bobPhase) * 0.05 * Math.min(1, planar / WALK) * bobAmt : 0;
+    const bob = this.grounded ? Math.sin(this.bobPhase) * (onStairs || this.crouched ? 0.014 : 0.045) * Math.min(1, planar / WALK) * bobAmt : 0;
     const swimBob = this.swimming ? Math.sin(this.lanternTime * 1.6) * 0.06 : 0;
-    cam.position.set(this.pos.x, this.pos.y + EYE * (1 - this.deathT * 0.8) + bob + swimBob, this.pos.z);
+    const eyeFloor = this.eyeFloor ?? this.pos.y;
+    const smoothStairs = (onStairs || this.wasOnStairs) && this.grounded && !jump && Math.abs(this.pos.y - eyeFloor) < 0.9;
+    this.eyeFloor = smoothStairs ? THREE.MathUtils.damp(eyeFloor, this.pos.y, 13, dt) : this.pos.y;
+    this.wasOnStairs = onStairs || (smoothStairs && Math.abs(this.pos.y - this.eyeFloor) > 0.018);
+    cam.position.set(this.pos.x, this.eyeFloor + this.stanceEye * (1 - this.deathT * 0.8) + bob + swimBob, this.pos.z);
 
     // --- lantern: raised into view as night falls, sways with movement
     const night = 1 - day;

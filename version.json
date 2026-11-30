@@ -1,6 +1,6 @@
 {
-  "version": "1.6.3",
+  "version": "1.11.4",
   "url": "NightfallIsland.zip",
-  "sha256": "3b29f9e2cc2434cb6145970701a458f67ea25700e4a3272263890b0ae11555fe",
-  "notes": "Improve Xbox and DualSense detection and add browser controller diagnostics."
+  "sha256": "f73c244d984e56dec21307c7d8d9cb5528b4f0c825c3107f5c94df84ac6ce919",
+  "notes": "Fair zombie assignments and clear approaches for unlocked windows, plus split-screen input groundwork"
 }

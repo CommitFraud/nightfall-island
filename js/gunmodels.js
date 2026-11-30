@@ -587,10 +587,13 @@ function pistol(g, M) {
   for (let i = 0; i < 4; i++) add(slide, rbox(0.0282, 0.014, 0.0014, 0.0005), M.parker, [0, 0.047, -0.12 - i * 0.0034]);
   add(slide, rbox(0.014, 0.003, 0.034, 0.0008), M.steel, [0.003, 0.0607, -0.036]); // barrel hood in the port
   add(slide, rbox(0.002, 0.008, 0.034, 0.0006), M.inset, [0.0136, 0.054, -0.036]);
-  add(slide, rbox(0.022, 0.008, 0.007, 0.0015), M.black, [0, 0.0645, 0.022]); // rear sight
-  add(slide, rbox(0.0045, 0.0085, 0.006, 0.0012), M.black, [0, 0.0645, -0.153]); // front sight
-  for (const x of [-0.006, 0.006]) add(slide, new THREE.SphereGeometry(0.0013, 8, 6), M.tritium, [x, 0.0655, 0.0184]);
-  add(slide, new THREE.SphereGeometry(0.0013, 8, 6), M.tritium, [0, 0.0655, -0.1562]);
+  add(slide, rbox(0.022, 0.003, 0.008, 0.0008), M.black, [0, 0.061, 0.022]);
+  for (const x of [-0.0078, 0.0078]) {
+    add(slide, rbox(0.0064, 0.008, 0.007, 0.0008), M.black, [x, 0.065, 0.022]);
+    add(slide, new THREE.SphereGeometry(0.0008, 8, 6), M.white, [x, 0.0655, 0.02565]);
+  }
+  add(slide, rbox(0.0038, 0.0085, 0.006, 0.0007), M.black, [0, 0.064, -0.153]);
+  add(slide, new THREE.SphereGeometry(0.00085, 8, 6), M.tritium, [0, 0.0655, -0.1498]);
   add(slide, tube(0.0064, 0.0042, 0.004), M.steel, [0, 0.044, -0.165]);
   add(slide, new THREE.CircleGeometry(0.0043, 16), M.inset, [0, 0.044, -0.1665]);
   // frame: dust cover with accessory rail slots, trigger guard, stippled grip
@@ -641,8 +644,8 @@ function smg(g, M) {
   add(g, rbox(0.038, 0.005, 0.064, 0.002), M.black, [0, 0.12, -0.06]);
   add(g, new THREE.PlaneGeometry(0.03, 0.032), M.lens, [0, 0.101, -0.088]);
   add(g, new THREE.PlaneGeometry(0.03, 0.032), M.glass, [0, 0.101, -0.034]);
-  add(g, torus(0.0042, 0.00045, Math.PI * 2, 32), M.red, [0, 0.1, -0.087]);
-  add(g, new THREE.SphereGeometry(0.0006, 8, 6), M.red, [0, 0.1, -0.087]);
+  add(g, torus(0.0032, 0.00025, Math.PI * 2, 32), M.red, [0, 0.1, -0.087]);
+  add(g, new THREE.SphereGeometry(0.00042, 8, 6), M.red, [0, 0.1, -0.087]);
   // vertical foregrip
   add(g, zcyl(0.013, 0.066, 16), M.polyGrip, [0, -0.008, -0.29], [Math.PI / 2, 0, 0]);
   add(g, new THREE.CylinderGeometry(0.0145, 0.0145, 0.006, 16), M.poly, [0, -0.043, -0.29]);
@@ -674,7 +677,8 @@ function shotgun(g, M) {
   add(g, lathe([[0.0, 0], [0.012, 0], [0.0115, 0.5], [0.0125, 0.5], [0.0125, 0.51], [0.0085, 0.51]]), M.black, [0, 0.055, -0.1]);
   add(g, rbox(0.008, 0.003, 0.49, 0.001), M.black, [0, 0.0695, -0.35]);
   for (let i = 0; i < 16; i++) add(g, rbox(0.003, 0.004, 0.004, 0.0008), M.black, [0, 0.067, -0.12 - i * 0.03]);
-  add(g, new THREE.SphereGeometry(0.0026, 10, 8), M.brass, [0, 0.0735, -0.598]);
+  add(g, new THREE.SphereGeometry(0.0022, 12, 10), M.brass, [0, 0.0739, -0.598]);
+  add(g, new THREE.SphereGeometry(0.0013, 10, 8), M.white, [0, 0.0737, -0.32]);
   add(g, zcyl(0.0115, 0.42, 18), M.black, [0, 0.028, -0.31]);
   add(g, lathe([[0, 0], [0.0125, 0], [0.0125, 0.018], [0.008, 0.024], [0, 0.024]]), M.parker, [0, 0.028, -0.52]);
   add(g, rbox(0.004, 0.006, 0.03, 0.001), M.black, [0, 0.042, -0.5]); // barrel clamp
@@ -688,7 +692,7 @@ function shotgun(g, M) {
   add(g, rbox(0.037, 0.08, 0.022, 0.006), M.rubber, [0, -0.015, 0.345], [-0.12, 0, 0]);
   triggerAndGuard(g, M, -0.0, 0.048, 0.025, -0.008, M.black);
   return {
-    pump, muzzle: [0, 0.055, -0.612], eject: [0.022, 0.052, -0.03], sightY: 0.08, hipZ: -0.56, adsZ: -0.5,
+    pump, muzzle: [0, 0.055, -0.612], eject: [0.022, 0.052, -0.03], sightY: 0.074, hipZ: -0.56, adsZ: -0.5,
     loadPort: [0, 0.018, -0.04],
     grip: { pos: [0, 0.022, 0.078], rx: -0.62, gw: 0.016, gd: 0.022 },
     support: { type: 'under', parent: 'pump', pos: [0, 0, 0], R: 0.022 },
@@ -722,8 +726,9 @@ function rifle(g, M) {
   add(g, tube(0.0175, 0.0148, 0.075, 32), M.black, [0, 0.11, -0.01]);
   add(g, zcyl(0.006, 0.014, 12), M.black, [0.02, 0.11, -0.047], [0, 0, Math.PI / 2]);
   add(g, new THREE.CylinderGeometry(0.0065, 0.0065, 0.012, 12), M.black, [0, 0.13, -0.047]);
-  add(g, new THREE.CircleGeometry(0.0148, 24), M.lens, [0, 0.11, -0.084]);
-  add(g, new THREE.SphereGeometry(0.00055, 8, 6), M.red, [0, 0.11, -0.08]);
+  add(g, tube(0.0182, 0.0144, 0.008, 32), M.parker, [0, 0.11, 0.029]);
+  add(g, new THREE.CircleGeometry(0.0148, 32), M.lens, [0, 0.11, -0.045]);
+  add(g, new THREE.SphereGeometry(0.00042, 8, 6), M.red, [0, 0.11, -0.042]);
   const mag = keep(new THREE.Group());
   add(mag, side([[-0.034, -0.026], [-0.097, -0.026], [-0.108, -0.11], [-0.128, -0.188], [-0.083, -0.2], [-0.066, -0.12], [-0.042, -0.06]], 0.027, 0.003), M.tan);
   for (let i = 0; i < 4; i++) add(mag, rbox(0.0285, 0.004, 0.03, 0.001), M.tan, [0, -0.06 - i * 0.03, -0.07 - i * 0.008]);
@@ -759,11 +764,11 @@ function lmg(g, M) {
     add(g, rbox(0.005, 0.005, 0.04, 0.001), M.inset, [Math.cos(a) * 0.014, 0.05 + Math.sin(a) * 0.014, -0.64]);
   }
   // front sight post with protective ears, rear aperture
-  add(g, rbox(0.006, 0.08, 0.008, 0.002), M.black, [0, 0.092, -0.58]);
+  add(g, rbox(0.006, 0.064, 0.008, 0.002), M.black, [0, 0.084, -0.58]);
   for (const sx of [-1, 1]) add(g, rbox(0.003, 0.03, 0.01, 0.001), M.black, [sx * 0.008, 0.118, -0.58]);
-  add(g, rbox(0.0025, 0.012, 0.004, 0.0008), M.black, [0, 0.126, -0.58]);
-  add(g, rbox(0.01, 0.03, 0.006, 0.002), M.black, [0, 0.114, 0.06]);
-  add(g, torus(0.0042, 0.0014), M.black, [0, 0.128, 0.06]);
+  add(g, rbox(0.0024, 0.012, 0.004, 0.0008), M.black, [0, 0.122, -0.58]);
+  add(g, rbox(0.01, 0.018, 0.006, 0.002), M.black, [0, 0.112, 0.06]);
+  add(g, torus(0.0048, 0.0011), M.black, [0, 0.128, 0.06]);
   // bipod (folded)
   for (const sx of [-1, 1]) {
     add(g, zcyl(0.0048, 0.21, 10), M.black, [sx * 0.012, 0.018, -0.46]);
@@ -899,7 +904,10 @@ function dmr(g, M) {
   };
 }
 
-const BUILDERS = { pistol, smg, shotgun, rifle, dmr, lmg, plasma };
+const BUILDERS = { pistol, smg, shotgun, rifle, dmr, lmg, plasma,
+  marshal: pistol, courier: smg, breach: shotgun, sentinel: rifle, surveyor: dmr };
+const VARIANT_FINISH = { marshal: 0x58666b, courier: 0x6b674e, breach: 0x673d32, sentinel: 0x386151, surveyor: 0x454e74 };
+const finishes = new WeakMap();
 
 // Returns the model description. With `withArms`, gloved hands and sleeved
 // forearms are attached (first-person viewmodel); otherwise just the gun
@@ -908,6 +916,21 @@ export function buildGun(id, withArms = false, forged = false) {
   const M = gunMaterials();
   const g = new THREE.Group();
   const spec = BUILDERS[id](g, M);
+  if (!forged && VARIANT_FINISH[id]) {
+    let colors = finishes.get(M);
+    if (!colors) finishes.set(M, colors = new Map());
+    if (!colors.has(id)) colors.set(id, new Map());
+    const materials = colors.get(id);
+    g.traverse((mesh) => {
+      if (!mesh.isMesh || !mesh.material?.color || mesh.material.transparent) return;
+      if (!materials.has(mesh.material)) {
+        const material = mesh.material.clone();
+        material.color.lerp(new THREE.Color(VARIANT_FINISH[id]), 0.42);
+        materials.set(mesh.material, material);
+      }
+      mesh.material = materials.get(mesh.material);
+    });
+  }
   // swap in the forged finish before arms are added (gloves stay unchanged)
   if (forged) {
     const swap = forgedMaterials(M);

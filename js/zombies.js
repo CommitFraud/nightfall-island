@@ -193,10 +193,11 @@ export class ZombieManager {
         arm.add(mesh(ripped ? G.sleeve[0] : longSleeves ? G.sleeve[2] : pick(G.sleeve.slice(0, 2)), shirt));
         if (longSleeves && !ripped) elbow.add(mesh(pick(G.cuff), shirt));
       }
-      const hand = mesh(G.hand, skin, 0, -0.255, 0);
+      const wrist = group(elbow, 0, -0.255, 0);
+      const hand = mesh(G.hand, skin);
       if (sx > 0) hand.scale.x = -1;
-      elbow.add(hand);
-      return { arm, elbow };
+      wrist.add(hand);
+      return { arm, elbow, wrist };
     });
 
     const neck = group(torso, 0, 0.615, 0.095);
@@ -237,7 +238,8 @@ export class ZombieManager {
       // a dragging, injured leg (most walkers have one; runners barely)
       limp: rand() < 0.75 ? 0.45 + rand() * 0.55 : 0, limpSide: rand() < 0.5 ? -1 : 1,
       legL: legs[0].leg, legR: legs[1].leg, kneeL: legs[0].knee, kneeR: legs[1].knee,
-      armL: arms[0].arm, armR: arms[1].arm, elbowL: arms[0].elbow, elbowR: arms[1].elbow
+      armL: arms[0].arm, armR: arms[1].arm, elbowL: arms[0].elbow, elbowR: arms[1].elbow,
+      wristL: arms[0].wrist, wristR: arms[1].wrist
     };
   }
   spawn(x, z, { health, speed, type, damage }, rand = Math.random) {
@@ -581,8 +583,11 @@ export class ZombieManager {
     z.armL.rotation.z = lerp(z.armL.rotation.z, D.armL[1], dt * 5);
     z.armR.rotation.x = lerp(z.armR.rotation.x, D.armR[0], dt * 5);
     z.armR.rotation.z = lerp(z.armR.rotation.z, D.armR[1], dt * 5);
-    z.elbowL.rotation.x = lerp(z.elbowL.rotation.x, -0.3, dt * 5);
-    z.elbowR.rotation.x = lerp(z.elbowR.rotation.x, -0.7, dt * 5);
+    const recoil = Math.sin(z.t * 16) * Math.exp(-z.t * 3);
+    z.elbowL.rotation.x = lerp(z.elbowL.rotation.x, -0.3 + recoil * 0.8, dt * 7);
+    z.elbowR.rotation.x = lerp(z.elbowR.rotation.x, -0.7 - recoil * 0.6, dt * 7);
+    z.wristL.rotation.x = 0.34 + recoil * 0.55;
+    z.wristR.rotation.x = -0.28 - recoil * 0.45;
     z.torso.rotation.y = lerp(z.torso.rotation.y, 0, dt * 4);
     z.torso.rotation.x = lerp(z.torso.rotation.x, 0, dt * 3);
     z.neck.rotation.x = lerp(z.neck.rotation.x, D.head, dt * 4);
@@ -636,13 +641,16 @@ export class ZombieManager {
     for (let i = this.list.length - 1; i >= 0; i--) {
       const z = this.list[i];
       z.t += dt;
+      z.grabCooldown = Math.max(0, (z.grabCooldown || 0) - dt);
       const player = ctx.target ? ctx.target(z) : local;
       const pz = zoneAt(player.pos.x, player.pos.z);
       const ground = world.getHeight(z.pos.x, z.pos.z);
+      const oldX = z.pos.x, oldZ = z.pos.z;
       const deep = ground < WATER_LEVEL - 1.2;
       const dx = player.pos.x - z.pos.x;
       const dz = player.pos.z - z.pos.z;
       const dist = Math.hypot(dx, dz);
+      const sameFloor = Math.abs(player.pos.y - z.pos.y) < 1.15;
 
       if (z.state === 'dead') {
         this.updateDeath(z, dt, i);
@@ -709,7 +717,7 @@ export class ZombieManager {
       // Lost far away (stuck behind terrain, wandered off): bring it back.
       z.farT = dist > 70 ? z.farT + dt : 0;
       if (z.farT > 8) {
-        const s = game.findSpawn?.();
+        const s = game.findSpawn?.(Math.random, true);
         if (s) {
           z.pos.set(s.x, world.getHeight(s.x, s.z), s.z);
           z.window = s.window;
@@ -750,7 +758,7 @@ export class ZombieManager {
         }
         // swipe at a player standing right at the window
         const reach = z.type === 'brute' ? 1.9 : 1.5;
-        if (dist < reach && player.alive && z.state === 'breach') {
+        if (sameFloor && dist < reach && player.alive && z.state === 'breach') {
           z.state = 'attack';
           z.resume = 'breach';
           z.attackT = 0;
@@ -766,6 +774,12 @@ export class ZombieManager {
           if (Math.hypot(g.x - z.pos.x, g.z - z.pos.z) < 1.7) { tx = g.x + hop.into.x * 3; tz = g.z + hop.into.z * 3; }
           else { tx = g.x; tz = g.z; }
         }
+      }
+      const stairs = z.state === 'chase' && world.buildings.route(z.pos, player.pos);
+      if (stairs && direct) {
+        tx = stairs.x;
+        tz = stairs.z;
+        direct = false;
       }
 
       let mx = 0, mz = 0;
@@ -793,6 +807,7 @@ export class ZombieManager {
 
       // Look-ahead avoidance: steer around trunks/rocks before touching them.
       for (const c of world.nearColliders(z.pos.x, z.pos.z)) {
+        if (c.y !== undefined && (z.pos.y >= c.y + c.top - 0.01 || z.pos.y + 1.7 <= c.y)) continue;
         const cx = c.x - z.pos.x;
         const cz = c.z - z.pos.z;
         const ahead = cx * mx + cz * mz;
@@ -812,6 +827,7 @@ export class ZombieManager {
       if (z.state !== 'breach') {
         for (const o of this.list) {
           if (o === z || o.state === 'dead' || o.state === 'climb') continue;
+          if (Math.abs(o.pos.y - z.pos.y) > 1.15) continue;
           const ox = z.pos.x - o.pos.x;
           const oz = z.pos.z - o.pos.z;
           const d2 = ox * ox + oz * oz;
@@ -832,11 +848,14 @@ export class ZombieManager {
         }
         const reach = z.crawler ? 1.5 : z.type === 'brute' ? 1.9 : 1.4;
         // attack only in the same compound (never through a wall)
-        if (z.state === 'chase' && dist < reach && player.alive && zz === pz) {
+        if (z.state === 'chase' && sameFloor && dist < reach && player.alive && zz === pz) {
           z.state = 'attack';
           z.resume = null;
           z.attackT = 0;
           z.attacked = false;
+          z.grabbing = z.type === 'brute' && !z.crawler && !z.lost.armL && !z.lost.armR && !z.grabCooldown;
+          z.grabVictim = z.grabbing ? player : null;
+          z.latched = false;
           audio.zombieSwipe?.(); // wind-up: audible warning before the hit lands
         }
       } else if (z.state === 'attack') {
@@ -844,7 +863,16 @@ export class ZombieManager {
         // only if you're still in reach and in front of it (back off to dodge).
         z.attackT += dt;
         const brute = z.type === 'brute';
-        const hitAt = brute ? 0.7 : 0.5;
+        const hitAt = z.grabbing ? 1.05 : brute ? 0.7 : 0.5;
+        if (z.grabbing && z.attackT > 0.35 && !z.latched) {
+          z.latched = true;
+          z.grabCooldown = 8;
+          if (player === z.grabVictim && sameFloor && zz === pz && dist < 1.85 && player.alive
+              && !z.lost.armL && !z.lost.armR) {
+            if (ctx.grab) ctx.grab(player, z.pos);
+            else game.grabPlayer(z.pos);
+          }
+        }
         if (!z.resume && z.attackT > hitAt * 0.5 && z.attackT < hitAt && dist > 0.85 && !z.crawler) {
           z.pos.x += mx * 1.8 * dt;
           z.pos.z += mz * 1.8 * dt;
@@ -854,18 +882,23 @@ export class ZombieManager {
           const fx = Math.sin(z.yaw), fz = Math.cos(z.yaw);
           const facing = dist > 0.01 ? (dx * fx + dz * fz) / dist : 1;
           const range = z.crawler ? 1.7 : brute ? 2.2 : 1.75;
-          if (dist < range && facing > 0.4 && player.alive) {
+          if (sameFloor && dist < range && facing > 0.4 && player.alive && (!z.grabbing || player === z.grabVictim)) {
             const amount = z.damage * (z.crawler ? 0.6 : 1);
             if (ctx.hurt) ctx.hurt(player, amount, z.pos);
             else game.damagePlayer(amount, z.pos);
           }
         }
-        if (z.attackT > hitAt + 0.45) { z.state = z.resume || 'chase'; z.resume = null; }
+        if (z.attackT > hitAt + 0.45) {
+          z.state = z.resume || 'chase'; z.resume = null;
+          z.grabbing = false;
+          z.grabVictim = null;
+        }
       }
 
       // trunks, boulders, stations, and the compound walls
       if (z.state !== 'breach') {
         for (const c of world.nearColliders(z.pos.x, z.pos.z)) {
+          if (c.y !== undefined && (z.pos.y >= c.y + c.top - 0.01 || z.pos.y + 1.7 <= c.y)) continue;
           const ox = z.pos.x - c.x;
           const oz = z.pos.z - c.z;
           const min = c.r + 0.3;
@@ -878,6 +911,7 @@ export class ZombieManager {
           }
         }
         world.pushOutWalls?.(z.pos, 0.3);
+        world.buildings.blockStairSides(z.pos, oldX, oldZ, 0.27);
       } else if (W) {
         // hold position at the window
         z.pos.x += (W.out.x - z.pos.x) * Math.min(1, dt * 6);
@@ -885,7 +919,7 @@ export class ZombieManager {
       }
       z.pos.x = THREE.MathUtils.clamp(z.pos.x, -195, 195);
       z.pos.z = THREE.MathUtils.clamp(z.pos.z, -195, 195);
-      z.pos.y = world.getHeight(z.pos.x, z.pos.z);
+      z.pos.y = world.floorAt(z.pos);
 
       const targetYaw = faceYaw ?? (direct || z.state === 'attack' ? Math.atan2(dx, dz) : Math.atan2(mx, mz));
       let dy = targetYaw - z.yaw;
@@ -940,7 +974,7 @@ export class ZombieManager {
       const n = z.net;
       if (!n) continue;
       z.root.position.lerp(n.pos, k);
-      z.pos.set(z.root.position.x, this.world.getHeight(z.root.position.x, z.root.position.z), z.root.position.z);
+      z.pos.copy(z.root.position);
       z.yaw += Math.atan2(Math.sin(n.yaw - z.yaw), Math.cos(n.yaw - z.yaw)) * k;
       z.root.rotation.y = z.yaw;
       if (z.state === 'attack') z.attackT += dt;
@@ -1000,11 +1034,14 @@ export class ZombieManager {
     if (z.state === 'attack') {
       // Wind-up: arms rise high overhead and the body rears back; then a
       // fast downward slam at the moment the hit lands.
-      const hitAt = brute ? 0.7 : 0.5;
+      const hitAt = z.grabbing ? 1.05 : brute ? 0.7 : 0.5;
       const t = z.attackT;
       let arm;
       let lean;
-      if (t < hitAt) {
+      if (z.grabbing && t < 0.82) {
+        arm = -1.42;
+        lean = 0.15 - Math.max(0, t - 0.35) * 0.8;
+      } else if (t < hitAt) {
         const k = t / hitAt;
         arm = -1.4 - k * k * 1.5; // up to about -2.9 (overhead)
         lean = -k * 0.25;
@@ -1020,6 +1057,7 @@ export class ZombieManager {
       const elb = t < hitAt ? -0.9 * (t / hitAt) : -0.9 + Math.min(1, (t - hitAt) / 0.12) * 0.8;
       z.elbowL.rotation.x = elb;
       z.elbowR.rotation.x = elb;
+      z.wristL.rotation.x = z.wristR.rotation.x = z.grabbing ? -0.28 : elb * 0.3;
     } else if (z.state === 'breach') {
       // clawing at the boards, yanking one free every so often
       const yank = z.tearAnim > 0 ? Math.sin((1 - z.tearAnim / 0.45) * Math.PI) : 0;
@@ -1041,6 +1079,8 @@ export class ZombieManager {
       z.armR.rotation.x = -1.2 + Math.sin(ph * 0.5) * 0.15;
     }
     if (z.state !== 'attack' && z.state !== 'breach') {
+      z.wristL.rotation.x = 0.12 + Math.sin(ph) * 0.17;
+      z.wristR.rotation.x = 0.12 - Math.sin(ph) * 0.17;
       // reaching walkers keep elbows slightly bent; runners pump them
       const e = runner ? -1.0 : brute ? -0.5 : -0.35;
       z.elbowL.rotation.x = e + Math.sin(ph * 0.5 + 1) * 0.12;

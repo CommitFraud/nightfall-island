@@ -1,0 +1,166 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { readFileSync } from 'node:fs';
+
+const three = new URL('../js/three-module.js', import.meta.url).href;
+registerHooks({ resolve: (name, context, next) => next(name === 'three' ? three : name, context) });
+const THREE = await import(three);
+const { configureMap, ZONES, WALLS, GATES, WINDOWS, STATIONS, WINDOW_SPACING, WINDOW_APPROACH,
+  windowApproachClear, zoneAt, zoneIndex } = await import('../js/layout.js');
+const { Buildings } = await import('../js/buildings.js');
+const { World } = await import('../js/world.js');
+const { Game } = await import('../js/game.js');
+const { Base } = await import('../js/base.js');
+const { WEAPONS, RECOIL, weaponStats } = await import('../js/weapons.js');
+const { AudioEngine } = await import('../js/audio.js');
+const { KeyBindings } = await import('../js/keybinds.js');
+const { LocalSplitInputs, splitViewports } = await import('../js/local_split.js');
+
+let checks = 0;
+function check(value, message) {
+  assert.ok(value, message);
+  checks++;
+}
+const signatures = new Set();
+const routeGraphs = new Set();
+const weaponPlacements = new Set();
+for (let i = 0; i < 128; i++) {
+  const seed = Math.imul(i + 1, 0x9e3779b1) >>> 0;
+  configureMap(seed);
+  const world = new World(seed);
+  const signature = () => JSON.stringify([ZONES, GATES, WINDOWS, STATIONS,
+    world.getHeight(95, 32), world.getHeight(-82, -73), world.weather]);
+  const first = signature();
+  signatures.add(first);
+  routeGraphs.add(GATES.map(({ a, b }) => `${a}>${b}`).join('|'));
+  weaponPlacements.add(STATIONS.filter((s) => s.kind === 'weapon')
+    .map((s) => `${s.weapon}:${zoneAt(s.x, s.z)}`).sort().join('|'));
+  check(zoneAt(0, 0) === 0, `Seed ${seed}: spawn is inside camp`);
+  check(WALLS.filter((w) => w.type === 'gate').length === GATES.length, `Seed ${seed}: every gate cut into a wall`);
+  check(WALLS.filter((w) => w.type === 'window' && w.inner >= 0).length === WINDOWS.length,
+    `Seed ${seed}: all windows open to the outside`);
+  const campWindows = WINDOWS.filter((w) => w.zone === 0);
+  const byWall = new Set(campWindows.map((w) => `${w.axis}:${w.c}`));
+  check(campWindows.length === 5 && byWall.size >= 2, `Seed ${seed}: camp windows are on multiple outside walls`);
+  const roomState = { base: { zoneOpen: ZONES.map((_, i) => i === 0) },
+    world: { getHeight: world.getHeight.bind(world), nearColliders: () => [], buildings: { stairs: [] } } };
+  for (const wall of WALLS.filter((w) => w.type === 'window' && w.inner === 0)) {
+    const outside = { x: (wall.ax + wall.bx) / 2 + wall.nx * 2, z: (wall.az + wall.bz) / 2 + wall.nz * 2 };
+    const drop = Game.prototype.powerupPosition.call(roomState, outside);
+    check(drop && zoneAt(drop.x, drop.z) === 0 && Math.hypot(drop.x - outside.x, drop.z - outside.z) >= 4,
+      `Seed ${seed}: power-up outside a barricade lands inside the playable room`);
+  }
+  for (const [i, window] of WINDOWS.entries()) {
+    check(windowApproachClear(window), `Seed ${seed}: window corridor stays outside every room`);
+    check(world.getHeight(window.x + window.nx * WINDOW_APPROACH, window.z + window.nz * WINDOW_APPROACH) >= -2.6,
+      `Seed ${seed}: window's zombie spawn is above water`);
+    for (const other of WINDOWS.slice(i + 1)) {
+      check(Math.hypot(window.x - other.x, window.z - other.z) >= WINDOW_SPACING,
+        `Seed ${seed}: windows are at least ${WINDOW_SPACING} metres apart`);
+    }
+  }
+  const rotation = { activeWindows: () => campWindows.map((w) => counted.get(w)) };
+  const counted = new Map(campWindows.map((w) => [w, { ...w, spawns: 0 }]));
+  for (let i = 0; i < 3 * campWindows.length; i++) {
+    Base.prototype.pickWindow.call(rotation, { x: 0, z: 0 }, () => 0).spawns++;
+  }
+  check([...counted.values()].every((w) => w.spawns === 3),
+    `Seed ${seed}: every starting window gets equal spawns even with a biased random choice`);
+  for (const [index, gate] of GATES.entries()) {
+    const segment = WALLS.find((w) => w.type === 'gate' && w.gate === index);
+    check([zoneIndex(gate.a), zoneIndex(gate.b)].every((zone) => segment.zones.includes(zone)),
+      `Seed ${seed}: ${gate.a} connects to ${gate.b}`);
+  }
+  check(STATIONS.every((s) => zoneAt(s.x, s.z) >= 0), `Seed ${seed}: stations are reachable inside a room`);
+  check(GATES.slice(4, 7).map((gate) => gate.minPlayers).join(',') === '2,3,4',
+    `Seed ${seed}: team doors match the server gate rules`);
+  check(ZONES.every((zone) => world.getHeight((zone.x0 + zone.x1) / 2, (zone.z0 + zone.z1) / 2) > -3),
+    `Seed ${seed}: all compound centers are above water`);
+  check(world.getHeight(195, 195) < -3, `Seed ${seed}: offshore edge is under water`);
+  configureMap(seed ^ 0xffffffff);
+  configureMap(seed);
+  check(signature() === first, `Seed ${seed}: replay produces the same map`);
+
+  if (i % 8 !== 0) continue;
+  const surface = { map: null, normalMap: null };
+  const tex = { planks: surface, rock: surface, flagstones: surface };
+  world.buildGrid();
+  const structures = new Buildings(new THREE.Scene(), world, tex);
+  for (const loft of structures.lofts) {
+    const x = (loft.x0 + loft.x1) / 2;
+    const ground = world.getHeight(x, loft.z);
+    check(structures.floorAt(x, loft.z, ground, ground) === ground, 'Ground level remains open under loft');
+    const ray = structures.raycast(new THREE.Vector3(x, ground + 1, loft.z), new THREE.Vector3(0, 1, 0), 8);
+    check(ray > 0 && ray < 2.1, 'Loft blocks shots from below');
+    for (const [edge, foot, side] of [[loft.x0, loft.left, -1], [loft.x1, loft.right, 1]]) {
+      const pos = { x: foot + side * 0.18, z: loft.z, y: world.getHeight(foot, loft.z) };
+      const steps = Math.ceil((Math.abs(edge - foot) + 0.8) / 0.08);
+      for (let n = 0; n < steps; n++) {
+        const oldX = pos.x;
+        pos.x -= side * 0.08;
+        structures.blockStairSides(pos, oldX, pos.z, 0.35);
+        pos.y = structures.floorAt(pos.x, pos.z, pos.y, world.getHeight(pos.x, pos.z));
+      }
+      check(Math.abs(pos.y - loft.top) < 0.01, `Seed ${seed}: stair climb reaches the loft on side ${side}`);
+      const intercept = { x: edge + side * 1.25, z: loft.z - 1.55, y: world.getHeight(edge, loft.z) };
+      structures.blockStairSides(intercept, intercept.x, loft.z - 2.05, 0.35);
+      check(intercept.z <= loft.z - 1.94, `Seed ${seed}: stair side blocks ground entry`);
+    }
+  }
+}
+check(signatures.size === 128, 'Every sampled seed produces a distinct island');
+check(routeGraphs.size >= 20, 'Room graph changes beyond rotation and wall positions');
+check(weaponPlacements.size >= 100, 'Weapon placement changes between runs');
+for (let round = 1; round <= 150; round++) {
+  check(Game.prototype.roundDuration(round) === 60 + (round - 1) * 25, `Round ${round}: duration`);
+}
+const audio = new AudioEngine();
+audio.ctx = {};
+const profileSignatures = new Set();
+for (const [weapon, def] of Object.entries(WEAPONS)) {
+  check(RECOIL[weapon] && def.damage > 0 && def.mag > 0 && def.reserve >= def.mag, `${weapon}: basic stats and recoil`);
+  check(weaponStats({ id: weapon, up: true }).damage > def.damage, `${weapon}: Forge increases damage`);
+  const hits = [];
+  audio.noiseHit = (options) => hits.push(options);
+  audio.tone = () => {};
+  audio.gun(def.sound);
+  check(hits.length >= 1 && hits.every((h) => h.dur > 0), `${weapon}: sound is audible`);
+  profileSignatures.add(JSON.stringify([hits[0].freq, hits[0].freqEnd, hits[0].dur]));
+}
+check(profileSignatures.size === Object.keys(WEAPONS).length, 'Every weapon has a distinct report');
+const persist = new Map();
+const storage = { getItem: (key) => persist.get(key), setItem: (key, value) => persist.set(key, value) };
+const bindings = new KeyBindings(storage);
+check(bindings.action('ArrowUp') === 'KeyW', 'Default direction aliases work');
+check(bindings.bind('KeyW', 'KeyR') && bindings.action('KeyR') === 'KeyW' && bindings.action('KeyW') === 'KeyR',
+  'Rebinding an occupied key swaps the previous key');
+check(bindings.bind('Mouse0', 'Mouse4'), 'Mouse buttons can be bound');
+check(!bindings.bind('Mouse0', 'Escape'), 'Escape stays reserved for the menu');
+check(new KeyBindings(storage).action('Mouse4') === 'Mouse0', 'Bindings survive a reload');
+bindings.reset();
+check(bindings.action('Mouse0') === 'Mouse0' && bindings.action('Mouse4') === undefined, 'Reset restores defaults');
+const local = new LocalSplitInputs(['keyboard', 2, 6, 9]);
+const pad = (index, axis, pressed) => ({
+  index, connected: true, axes: [axis, 0, 0, 0], id: 'Xbox test device', mapping: 'standard',
+  buttons: Array.from({ length: 16 }, (_, i) => ({ pressed: i === pressed }))
+});
+local.update([null, pad(6, -1, 3), pad(9, 0, 7), pad(2, 1, 5)]);
+check(local.seats[0].controller === null && local.seats[1].controller.held('swap')
+  && local.seats[2].controller.held('use') && local.seats[3].controller.held('fire'),
+  'Split-screen routes keyboard and each sparse gamepad index to a unique seat');
+local.update([pad(2, 1, 5)]);
+check(local.seats[2].controller.pad === null && local.seats[1].controller.held('swap'),
+  'A disconnected gamepad cannot steal another seat');
+assert.throws(() => new LocalSplitInputs(['keyboard', 'keyboard']), /one seat/);
+assert.throws(() => new LocalSplitInputs([2, 2]), /one seat/);
+for (const [width, height] of [[1919, 1079], [720, 1281]]) {
+  for (let players = 2; players <= 4; players++) {
+    const viewports = splitViewports(width, height, players);
+    check(viewports.length === players && viewports.reduce((area, v) => area + v.width * v.height, 0) === width * height,
+      `${players} split-screen viewports cover the full display at ${width} × ${height}`);
+  }
+}
+const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+check(ids.length === new Set(ids).size, 'No duplicate UI element IDs');
+console.log(`PASS: ${checks} assertions across 128 generated maps, stairs, rounds, weapons and UI identifiers`);

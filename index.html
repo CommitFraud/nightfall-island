@@ -90,13 +90,13 @@
     <div id="stamina"><span></span></div>
 
     <div id="round"></div>
+    <div id="roundTimer" hidden><span id="roundTimerPhase"></span><strong id="roundTimerClock"></strong><i></i></div>
     <div id="powerups"></div>
 
     <div id="pointsBox">
       <div id="pointPops"></div>
       <div id="points">500</div>
       <div id="perks"></div>
-      <div id="score">Coins: 0 / 0</div>
     </div>
 
     <div id="ammoBox">
@@ -124,6 +124,7 @@
     </div>
     <div class="touch-left">
       <button type="button" data-touch="sprint" aria-pressed="false">Sprint</button>
+      <button type="button" data-touch="crouch" aria-pressed="false">Crouch</button>
     </div>
     <div class="touch-actions">
       <button type="button" data-touch="use">Use</button>
@@ -176,11 +177,13 @@
         </div>
         <small id="inviteStatus" role="status"></small>
       </div>
-      <button id="btnLeave" class="btn" hidden>Leave world</button>
+      <a id="btnRoomExit" class="btn" href="/" hidden>Back to Nightfall Island</a>
+      <button id="btnLeave" class="btn" hidden>Quit game</button>
       <button id="btnMulti" class="btn">Multiplayer</button>
       <button id="btnInstall" class="btn" type="button" hidden>Install game</button>
       <button id="btnBrowserUpdate" class="btn small" type="button" hidden>Check for updates</button>
       <small id="installHelp" role="status" hidden></small>
+      <button id="btnQuit" class="btn" hidden>Quit game</button>
       <button id="btnRestart" class="btn" hidden>Restart run</button>
       <button id="btnDaily" class="btn">Daily challenge</button>
       <div id="dailyInfo" class="daily-info"></div>
@@ -241,8 +244,13 @@
       <div class="settings-body" id="settingsBody"></div>
       <div class="menu-foot">
         <button id="btnReset" class="btn small ghost">Reset to defaults</button>
-        <span class="foot-note">Changes apply instantly and are saved.</span>
+        <div id="settingsPager" class="settings-pager" hidden>
+          <button id="settingsPrev" class="btn small" type="button">Previous</button>
+          <span id="settingsPageNumber" role="status"></span>
+          <button id="settingsNext" class="btn small" type="button">Next</button>
+        </div>
       </div>
+      <small class="controller-slider-hint">Sliders · A / Cross to edit · Left or Right to adjust · B / Circle to exit</small>
     </div>
 
     <div class="menu-card controls-card" id="menuControls" hidden>
@@ -256,7 +264,16 @@
         <button class="btn small" type="button" data-guide="touch">Touchscreen</button>
       </div>
       <p id="controllerInfo" role="status" hidden></p>
-      <table class="control-table" aria-label="Control bindings"><tbody id="controlBindings"></tbody></table>
+      <button id="btnUseController" class="btn small" type="button" hidden>Use controller</button>
+      <button id="btnFastController" class="btn small" type="button" hidden>Apply fast controller tuning</button>
+      <output id="controllerInputTest" hidden></output>
+      <button id="btnKeyBindings" class="btn small" type="button" aria-expanded="false" hidden>Key bindings</button>
+      <table id="controlGuideTable" class="control-table" aria-label="Control bindings"><tbody id="controlBindings"></tbody></table>
+      <section id="keyBindingPanel" hidden aria-label="Custom mouse and keyboard bindings">
+        <div id="keyBindingList"></div>
+        <div class="menu-foot"><button id="btnResetBindings" class="btn small" type="button">Reset bindings</button>
+          <small id="keyBindingStatus" role="status"></small></div>
+      </section>
     </div>
   </div>
   <dialog id="gamepadKeyboard" aria-label="On-screen keyboard">

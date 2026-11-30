@@ -18,7 +18,7 @@ HOST A GAME FOR FRIENDS   (needs Python, from python.org)
   3. If Windows asks about the firewall, allow it on PRIVATE networks.
   4. Click "Copy invite link" and send it to your friends.
   5. When everyone is in the waiting room and ready, click "Start game".
-  Your world is saved in the "worlds" folder on your computer.
+  Each game starts fresh. Players join before the host starts the run.
 
 JOIN A FRIEND
   Open the invite link in your browser, type your name, and click "Join world".
@@ -54,8 +54,11 @@ TOUCHSCREEN
 CO-OP
   Everyone fights the same zombies; more players means more of them.
   If you go down, a teammate can revive you (they hold E beside you).
-  If you bleed out you're back when the round ends. If everyone is down,
-  the world starts a new game. Press T to chat.
+  If you bleed out you're back when the round ends. If everyone goes down
+  or the host quits, the run is over. Press T to chat.
+  Round 1 lasts one minute. Every round adds 25 seconds, with a faster
+  surge near the end. A 22-second break gives you time to
+  restock and repair windows by hand. Move when the fog warning appears.
 
 UPDATES
   The Windows launcher checks GitHub for updates when you open it. The

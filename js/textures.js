@@ -61,6 +61,7 @@ export function makeWorley(cells, seed) {
     const cy = Math.floor(y);
     let d1 = 9;
     let d2 = 9;
+    let id = 0;
     for (let j = -1; j <= 1; j++) {
       for (let i = -1; i <= 1; i++) {
         const gx = cx + i;
@@ -71,10 +72,10 @@ export function makeWorley(cells, seed) {
         const dx = gx + pts[k] - x;
         const dy = gy + pts[k + 1] - y;
         const d = Math.sqrt(dx * dx + dy * dy);
-        if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) d2 = d;
+        if (d < d1) { d2 = d1; d1 = d; id = pts[k]; } else if (d < d2) d2 = d;
       }
     }
-    return [d1, d2];
+    return [d1, d2, id];
   };
 }
 
@@ -175,15 +176,16 @@ function grass(N) {
   return build(N, (u, v) => {
     const n = tfbm(u, v, 8, 5, 11);
     const m = tfbm(u, v, 3, 3, 12);
-    const r = 0.22 + n * 0.12 - m * 0.05;
-    const g = 0.36 + n * 0.2 + m * 0.06;
-    const b = 0.12 + n * 0.06;
+    const bare = sm(clamp01((m - 0.38) * 3.2));
+    const r = 0.15 + n * 0.2 + bare * 0.10;
+    const g = 0.28 + n * 0.23 - bare * 0.04;
+    const b = 0.09 + n * 0.11 + bare * 0.035;
     return [r, g, b, n * 0.5];
   }, 3.5, (rgba, height, N) => {
     const rnd = mulberry32(101);
     for (let s = 0; s < N * N * 0.03; s++) {
       const t = rnd();
-      const c = [0.2 + t * 0.25, 0.38 + t * 0.3, 0.1 + t * 0.12];
+      const c = [0.14 + t * 0.28, 0.27 + t * 0.25, 0.09 + t * 0.13];
       stamp(rgba, height, N, rnd() * N, rnd() * N, 1.3 + rnd() * 1.2, c, 0.35 + t * 0.4, 3.5, rnd() * Math.PI);
     }
     // a few dry straw strands and tiny flowers for texture variety
@@ -323,15 +325,31 @@ function cloth(N) {
 // Weathered wooden planks.
 function planks(N) {
   return build(N, (u, v) => {
-    const plank = Math.floor(v * 4);
-    const pv = (v * 4) % 1;
-    const gap = pv < 0.04 || pv > 0.96 ? 1 : 0;
-    const grain = tfbm(u * 0.5, v * 4 + plank * 0.37, 8, 4, 121 + plank);
-    const ring = Math.sin((u * 30 + grain * 6) * Math.PI) * 0.5 + 0.5;
-    let t = 0.42 + grain * 0.25 + ring * 0.08 + (hash(plank, 0, 122) - 0.5) * 0.12;
-    if (gap) t *= 0.3;
-    return [t * 0.95, t * 0.7, t * 0.45, gap ? 0 : 0.5 + ring * 0.2];
-  }, 4);
+    const plank = Math.floor(v * 4), pv = v * 4 - plank;
+    const edge = sm(clamp01(Math.min(pv, 1 - pv) * 22));
+    const grain = tfbm(u, v * 5, 7, 4, 121);
+    const knotX = hash(plank, 0, 41);
+    const dx = Math.min(Math.abs(u - knotX), 1 - Math.abs(u - knotX));
+    const knot = Math.exp(-dx * dx * 85 - (pv - 0.5) ** 2 * 22);
+    const fiber = Math.sin((pv * 29 + grain * 2 + knot * 1.8) * Math.PI * 2) * 0.5 + 0.5;
+    const split = Math.pow(fiber, 12);
+    const shade = (0.51 + grain * 0.18 + (hash(plank, 0, 122) - 0.5) * 0.20 - split * 0.085 - knot * 0.14);
+    const t = shade * (0.30 + edge * 0.70);
+    return [t, t * 0.78, t * 0.58, edge * (0.48 + grain * 0.15 - split * 0.13)];
+  }, 3.5);
+}
+
+function flagstones(N) {
+  const cells = makeWorley(5, 260);
+  return build(N, (u, v) => {
+    const [d1, d2, id] = cells(u, v);
+    const grain = tfbm(u, v, 12, 4, 261);
+    const joint = sm(clamp01((d2 - d1 + (grain - 0.52) * 0.14 - 0.018) * 18));
+    const tone = 0.31 + id * 0.13 + grain * 0.19;
+    const damp = tfbm(u, v, 3, 3, 264);
+    const t = mix(0.17 + grain * 0.12, tone, joint) * (0.84 + 0.16 * damp);
+    return [t * 1.05, t, t * 0.89, 0.08 + joint * (0.48 + grain * 0.18)];
+  }, 3);
 }
 
 // Generates every texture once; called by World.build().
@@ -349,7 +367,8 @@ export function createTextures(renderer) {
     moon: moon(256),
     skin: skin(256),
     cloth: cloth(256),
-    planks: planks(256)
+    planks: planks(512),
+    flagstones: flagstones(512)
   };
   tex.all = Object.values(tex).flatMap((m) => [m.map, m.normalMap]);
   tex.setAnisotropy = (a) => {

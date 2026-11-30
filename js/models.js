@@ -1,5 +1,5 @@
 // Procedural 3D models: trees (broadleaf + pine), bushes, rocks, flowers,
-// grass blades and coins. Every builder returns plain BufferGeometries so
+// and grass blades. Every builder returns plain BufferGeometries so
 // the world can draw each variant as a single InstancedMesh.
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from './three-BufferGeometryUtils.js';
@@ -552,34 +552,4 @@ export function makeFlower() {
     stem,
     head: mergeGeometries([head, center].map((g) => (g.index ? g.toNonIndexed() : g)))
   };
-}
-
-// --- coin -------------------------------------------------------------------
-export function makeCoin() {
-  const R = 0.36;
-  const T = 0.045;
-  const profile = [
-    [0, T * 0.55], [R * 0.78, T * 0.55], [R * 0.84, T], [R * 0.97, T],
-    [R, T * 0.6], [R, -T * 0.6], [R * 0.97, -T], [R * 0.84, -T], [R * 0.78, -T * 0.55], [0, -T * 0.55]
-  ].map(([x, y]) => new THREE.Vector2(x, y));
-  const body = new THREE.LatheGeometry(profile.reverse(), 40);
-  body.deleteAttribute('uv');
-  // Embossed star on both faces.
-  const star = new THREE.Shape();
-  for (let i = 0; i < 10; i++) {
-    const r = i % 2 === 0 ? R * 0.55 : R * 0.23;
-    const a = (i / 10) * Math.PI * 2 + Math.PI / 2;
-    const x = Math.cos(a) * r;
-    const y = Math.sin(a) * r;
-    if (i === 0) star.moveTo(x, y); else star.lineTo(x, y);
-  }
-  const sg = new THREE.ExtrudeGeometry(star, {
-    depth: 0.02, bevelEnabled: true, bevelThickness: 0.012, bevelSize: 0.012, bevelSegments: 2
-  });
-  sg.deleteAttribute('uv');
-  const front = sg.clone().rotateX(-Math.PI / 2).translate(0, T * 0.55 - 0.012, 0);
-  const back = sg.clone().rotateX(Math.PI / 2).translate(0, -T * 0.55 + 0.012, 0);
-  const g = mergeGeometries([body, front, back].map((x) => (x.index ? x.toNonIndexed() : x)));
-  g.rotateX(Math.PI / 2); // faces point along ±Z: the coin stands upright
-  return g;
 }

@@ -1,66 +1,186 @@
-// Base layout: walled compounds ("zones") the player fights in. The camp is
-// open from the start; the others are behind gates bought with points, and
-// the far ones stay sealed until a given round. Zombies come in through
-// barricaded windows in the outer walls.
-//
-// Everything here is plain data + geometry helpers, shared by the terrain
-// (flattening, keeping trees off walls), collisions, bullets and the base
-// visuals/gameplay in base.js.
+import { mulberry32 } from './noise.js';
 
-export const ZONES = [
-  { id: 'camp', name: 'Base Camp', x0: -14, x1: 14, z0: -14, z1: 14 },
-  { id: 'orchard', name: 'Orchard', x0: 14, x1: 42, z0: -8, z1: 8 },
-  { id: 'quarry', name: 'Quarry', x0: -8, x1: 8, z0: -42, z1: -14 },
-  { id: 'chapel', name: 'Chapel Ruins', x0: 14, x1: 42, z0: 8, z1: 36 },
-  { id: 'tower', name: 'Watchtower', x0: -42, x1: -14, z0: -8, z1: 8 }
-];
-
-// Gates sit in a shared wall. axis 'x' = the wall is the line x = const.
-export const GATES = [
-  { a: 'camp', b: 'orchard', axis: 'x', c: 14, at: 0, price: 750 },
-  { a: 'camp', b: 'quarry', axis: 'z', c: -14, at: 0, price: 1000 },
-  { a: 'orchard', b: 'chapel', axis: 'z', c: 8, at: 28, price: 1250, round: 5 },
-  { a: 'camp', b: 'tower', axis: 'x', c: -14, at: 0, price: 1500, round: 8 }
-];
-// Barricaded windows (on outer walls). Kept few so one player can hold them:
-// three in the camp, two in each compound you unlock.
-export const WINDOWS = [
-  { axis: 'z', c: 14, at: 0 }, { axis: 'z', c: -14, at: 11 }, { axis: 'x', c: -14, at: -11 }, // camp
-  { axis: 'z', c: -8, at: 28 }, { axis: 'x', c: 42, at: 0 },    // orchard
-  { axis: 'z', c: -42, at: 0 }, { axis: 'x', c: -8, at: -28 },  // quarry
-  { axis: 'z', c: 36, at: 28 }, { axis: 'x', c: 42, at: 22 },   // chapel
-  { axis: 'x', c: -42, at: 0 }, { axis: 'z', c: 8, at: -28 }    // watchtower
-];
+export const ZONES = [];
+export const GATES = [];
+export const WINDOWS = [];
+export const STATIONS = [];
+export const LOFTS = [];
+export const SHELTERS = [];
 export const GATE_W = 3.2;
 export const WINDOW_W = 1.8;
+export const WINDOW_SPACING = 9;
+export const WINDOW_APPROACH = 4.2;
 export const WALL_H = 2.5;
 export const SILL_H = 0.95;
 
-// Buy stations, by zone (positions in world metres). Every compound has its
-// own gun crate (a different weapon in each) and an ammo cache.
-export const STATIONS = [
-  // Base Camp
-  { kind: 'box', x: -8, z: -9 },
-  { kind: 'weapon', weapon: 'smg', x: 9, z: -9 },
-  { kind: 'ammo', x: -9, z: 8 },
-  { kind: 'perk', perk: 'ironhide', x: 8, z: 9 },
-  // Orchard
-  { kind: 'weapon', weapon: 'shotgun', x: 37, z: -4.5 },
-  { kind: 'perk', perk: 'quickhands', x: 37, z: 4 },
-  { kind: 'ammo', x: 22, z: -5 },
-  // Quarry
-  { kind: 'weapon', weapon: 'rifle', x: 4, z: -37 },
-  { kind: 'perk', perk: 'swift', x: -4, z: -37 },
-  { kind: 'ammo', x: -4, z: -22 },
-  // Chapel Ruins
-  { kind: 'weapon', weapon: 'dmr', x: 20, z: 31 },
-  { kind: 'perk', perk: 'hollow', x: 28, z: 31 },
-  { kind: 'ammo', x: 36, z: 31 },
-  { kind: 'forge', x: 34, z: 17 }, // weapon upgrades
-  // Watchtower
-  { kind: 'weapon', weapon: 'lmg', x: -37, z: -3.5 },
-  { kind: 'ammo', x: -37, z: 3.5 }
-];
+const directions = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const soloNames = ['Orchard', 'Quarry', 'Watchtower', 'Chapel Ruins', 'Mill Yard', 'Pump House', 'Harbor Stores', 'Kiln'];
+const teamNames = ['Supply Depot', 'Radio Relay', 'Field Infirmary', 'Boatworks', 'Generator Hall', 'Cold Store'];
+const key = (x, z) => `${x},${z}`;
+
+export function configureMap(seed) {
+  const next = mulberry32(seed);
+  const choose = (items) => items[Math.floor(next() * items.length)];
+  const shuffle = (items) => {
+    const pool = [...items], result = [];
+    while (pool.length) result.push(pool.splice(Math.floor(next() * pool.length), 1)[0]);
+    return result;
+  };
+  const boundaries = () => {
+    const center = 14 + Math.floor(next() * 3);
+    const a = [0, 0, -center, center, 0, 0];
+    for (const i of [1, 0]) a[i] = a[i + 1] - 25 - Math.floor(next() * 6);
+    for (const i of [4, 5]) a[i] = a[i - 1] + 25 + Math.floor(next() * 6);
+    return a;
+  };
+  const xs = boundaries(), zs = boundaries();
+  const right = shuffle(directions);
+  const reserve = new Set([key(...right[0]), key(...right[2])]);
+  const groups = new Map();
+  const add = (id, name, x, z) => {
+    const zone = { id, name, gx: x, gz: z, x0: xs[x + 2], x1: xs[x + 3], z0: zs[z + 2], z1: zs[z + 3] };
+    ZONES.push(zone);
+    groups.set(key(x, z), zone);
+    return zone;
+  };
+  const neighbors = (zone) => directions.map(([dx, dz]) => [zone.gx + dx, zone.gz + dz])
+    .filter(([x, z]) => Math.abs(x) <= 2 && Math.abs(z) <= 2);
+  function connect(a, b, price, options = {}) {
+    const axis = a.gx === b.gx ? 'z' : 'x';
+    const c = axis === 'x' ? Math.max(a.x0, b.x0) : Math.max(a.z0, b.z0);
+    const min = axis === 'x' ? Math.max(a.z0, b.z0) : Math.max(a.x0, b.x0);
+    const max = axis === 'x' ? Math.min(a.z1, b.z1) : Math.min(a.x1, b.x1);
+    GATES.push({ a: a.id, b: b.id, axis, c, at: min + (max - min) * (0.26 + next() * 0.48), price, ...options });
+  }
+
+  for (const list of [ZONES, GATES, WINDOWS, STATIONS, LOFTS, SHELTERS]) list.length = 0;
+  const camp = add('camp', 'Base Camp', 0, 0);
+  const squad = key(...right[1]);
+  const core = [camp];
+  const names = shuffle(soloNames);
+  for (let i = 0; i < 4; i++) {
+    const open = core.flatMap((from) => neighbors(from)
+      .filter(([x, z]) => !groups.has(key(x, z)) && !reserve.has(key(x, z)) && key(x, z) !== squad)
+      .map(([x, z]) => ({ from, x, z })));
+    const { from, x, z } = choose(open);
+    const room = add(`solo${i}`, names[i], x, z);
+    core.push(room);
+    connect(from, room, [750, 950, 1150, 1350][i], i > 1 ? { round: i === 2 ? 5 : 8 } : {});
+  }
+  const squadNames = shuffle(teamNames), squadRooms = [];
+  for (let i = 0; i < 3; i++) {
+    const candidates = (i ? squadRooms : [camp]).flatMap((from) => neighbors(from)
+      .filter(([x, z]) => !groups.has(key(x, z)) && !reserve.has(key(x, z)) && (i || key(x, z) === squad))
+      .map(([x, z]) => ({ from, x, z })));
+    const { from, x, z } = choose(candidates);
+    const room = add(`team${i}`, squadNames[i], x, z);
+    squadRooms.push(room);
+    connect(from, room, [500, 750, 1000][i], { minPlayers: i + 2 });
+  }
+  const loops = core.flatMap((a, i) => core.slice(i + 1).filter((b) => Math.abs(a.gx - b.gx) + Math.abs(a.gz - b.gz) === 1
+    && !GATES.some((g) => (g.a === a.id && g.b === b.id) || (g.a === b.id && g.b === a.id))).map((b) => [a, b]));
+  if (loops.length && next() > 0.25) connect(...choose(loops), 1250, { round: 8 });
+
+  const exterior = buildPieces().filter((w) => (w.neg < 0) !== (w.pos < 0));
+  const points = exterior.flatMap((w) => {
+    const samples = [];
+    for (let at = w.a + 2 + next() * 0.4; at < w.b - 2; at += 1.25) {
+      const side = w.neg < 0 ? -1 : 1;
+      const point = { axis: w.axis, c: w.c, at, zone: Math.max(w.neg, w.pos),
+        x: w.axis === 'x' ? w.c : at, z: w.axis === 'z' ? w.c : at,
+        nx: w.axis === 'x' ? side : 0, nz: w.axis === 'z' ? side : 0 };
+      if (windowApproachClear(point)) samples.push(point);
+    }
+    return samples;
+  });
+  const wallsByZone = ZONES.map(() => new Map());
+  for (const point of shuffle(points)) {
+    const walls = wallsByZone[point.zone];
+    const edge = key(point.axis, point.c);
+    if (!walls.has(edge)) walls.set(edge, []);
+    walls.get(edge).push(point);
+  }
+  const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+  const campCandidates = [...wallsByZone[0].values()].flat();
+  function spaceCamp(start) {
+    if (WINDOWS.length === 5) return true;
+    for (let i = start; i <= campCandidates.length - (5 - WINDOWS.length); i++) {
+      const point = campCandidates[i];
+      if (WINDOWS.some((other) => distance(point, other) < WINDOW_SPACING)) continue;
+      WINDOWS.push(point);
+      if (spaceCamp(i + 1)) return true;
+      WINDOWS.pop();
+    }
+    return false;
+  }
+  if (!spaceCamp(0)) throw new Error('Could not space the starting barricades');
+  function placeWindow(walls) {
+    let chosen, best = -Infinity;
+    for (const [face, candidates] of walls) {
+      const used = WINDOWS.filter((w) => key(w.axis, w.c) === face).length;
+      for (const point of candidates) {
+        const width = WINDOWS.reduce((nearest, selected) => Math.min(nearest, distance(point, selected)), Infinity);
+        if (width < WINDOW_SPACING) continue;
+        const score = Math.min(width, 45) - used * 50;
+        if (score > best) { chosen = point; best = score; }
+      }
+    }
+    if (chosen) WINDOWS.push(chosen);
+    return !!chosen;
+  }
+  while (WINDOWS.length < 16) {
+    let added = false;
+    for (const walls of wallsByZone.slice(1)) {
+      if (WINDOWS.length < 16 && placeWindow(walls)) added = true;
+    }
+    if (!added) throw new Error('Could not space the exterior barricades');
+  }
+  WALLS.splice(0, WALLS.length, ...buildWalls());
+
+  const upper = choose(core.slice(1).filter((z) => z.x1 - z.x0 >= 24 && z.z1 - z.z0 >= 24));
+  const cacheLoft = next() < 0.5 ? 0 : 1;
+  for (const [index, room] of [camp, upper].entries()) {
+    const x = (room.x0 + room.x1) / 2 + (next() - 0.5) * 1.2;
+    const z = (room.z0 + room.z1) / 2 + (next() < 0.5 ? -1 : 1) * (5.1 + next() * 2.7);
+    LOFTS.push({ x0: x - 4, x1: x + 4, z, width: 6, left: x - 10, right: x + 10 });
+    const side = next() < 0.5 ? -1 : 1;
+    STATIONS.push({ ...(index === cacheLoft ? { kind: 'ammo', price: 325 } : { kind: 'weapon', weapon: 'surveyor' }),
+      x, z: z + side * 2.58, wallYaw: side > 0 ? Math.PI : 0, loft: index });
+  }
+  for (const room of shuffle(ZONES.filter((z) => z !== upper)).slice(0, 4)) {
+    SHELTERS.push([(room.x0 + room.x1) / 2 + (next() - 0.5) * 5,
+      (room.z0 + room.z1) / 2 + (next() - 0.5) * 4]);
+  }
+
+  const rackSlots = shuffle(WALLS.filter((w) => w.type === 'wall').flatMap((w) => {
+    const result = [];
+    for (let at = w.a + 1.4; at <= w.b - 1.4; at += 2.8) {
+      for (const [zone, side] of [[w.neg, -1], [w.pos, 1]]) {
+        if (zone < 0) continue;
+        const x = w.axis === 'x' ? w.c + side * 0.55 : at;
+        const z = w.axis === 'z' ? w.c + side * 0.55 : at;
+        const nearStair = LOFTS.some((l) => x > l.left - 1 && x < l.right + 1 && Math.abs(z - l.z) < 3.5);
+        if (!nearStair) result.push({ x, z, zone, wallYaw: w.axis === 'x' ? side * Math.PI / 2 : side > 0 ? 0 : Math.PI });
+      }
+    }
+    return result;
+  }));
+  function place(item, zone) {
+    const index = rackSlots.findIndex((s) => s.zone === zone
+      && STATIONS.every((p) => p.loft !== undefined || Math.hypot(p.x - s.x, p.z - s.z) > 2.2));
+    if (index < 0) throw new Error(`Generated room has no station space: ${zone}`);
+    STATIONS.push({ ...item, ...rackSlots.splice(index, 1)[0] });
+  }
+  const starter = shuffle(['smg', 'marshal', 'courier', 'shotgun']);
+  const guns = shuffle([...starter.slice(2), 'rifle', 'breach', 'dmr', 'sentinel', 'lmg']);
+  starter.slice(0, 2).forEach((weapon) => place({ kind: 'weapon', weapon }, 0));
+  guns.forEach((weapon, i) => place({ kind: 'weapon', weapon }, (i % 4) + 1));
+  place({ kind: 'box' }, choose([0, 1, 2]));
+  [0, 1, 2, 3, 4, 5].forEach((zone) => place({ kind: 'ammo' }, zone));
+  shuffle(['ironhide', 'swift', 'quickhands', 'hollow']).forEach((perk, zone) => place({ kind: 'perk', perk }, zone));
+  place({ kind: 'forge' }, choose([3, 4]));
+  place({ kind: 'forge' }, choose([6, 7]));
+}
 
 export const zoneIndex = (id) => ZONES.findIndex((z) => z.id === id);
 
@@ -187,5 +307,17 @@ export function wallDistance(x, z) {
 // Spots kept clear of trees and rocks (stations, gates, windows).
 export function nearKeepClear(x, z, pad = 2.5) {
   for (const s of STATIONS) if (Math.hypot(x - s.x, z - s.z) < pad + 0.8) return true;
+  for (const w of WINDOWS) {
+    const dx = x - w.x, dz = z - w.z;
+    const forward = dx * w.nx + dz * w.nz;
+    if (forward >= 0 && forward <= WINDOW_APPROACH + pad && Math.abs(dx * w.nz + dz * w.nx) <= pad) return true;
+  }
   return wallDistance(x, z) < pad;
+}
+
+export function windowApproachClear({ x, z, nx, nz }) {
+  for (let d = 0.85; d <= WINDOW_APPROACH + 0.25; d += 0.4) {
+    if (zoneAt(x + nx * d, z + nz * d, 0.54) >= 0) return false;
+  }
+  return true;
 }

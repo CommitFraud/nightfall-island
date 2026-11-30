@@ -260,7 +260,13 @@ export class Lobby {
       return;
     }
     const inWorld = this.net.connected;
+    const ended = this.host.ended;
+    $('btnRoomExit').hidden = !ended;
+    $('btnRoomExit').href = this.back || location.origin + '/';
     $('joinBox').hidden = inWorld;
+    for (const id of ['joinName', 'btnJoin']) $(id).hidden = !!ended;
+    $('joinCode').hidden = !!ended || !!this.inviteSecret;
+    if (ended) $('joinMsg').textContent = 'This run has ended. Use a new invite to play again.';
     $('btnPlay').hidden = !inWorld;
     $('btnPlay').textContent = this.ui.isRunning() ? 'Resume' : 'Enter world';
     $('btnLeave').hidden = !inWorld;

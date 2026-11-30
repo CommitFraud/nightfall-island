@@ -69,7 +69,6 @@ export const SCHEMA = [
     desc: 'Also adjustable while playing with the - and = keys.' },
   { key: 'minimapZoom', tab: 'display', label: 'Minimap zoom', type: 'range', min: 50, max: 250, step: 10, def: 100, fmt: pct },
   { key: 'showMinimap', tab: 'display', label: 'Show minimap', type: 'toggle', def: true },
-  { key: 'showScore', tab: 'display', label: 'Show coin counter', type: 'toggle', def: true },
   { key: 'showCrosshair', tab: 'display', label: 'Show crosshair', type: 'toggle', def: true },
   { key: 'showFps', tab: 'display', label: 'Show FPS counter', type: 'toggle', def: false },
 
@@ -78,8 +77,19 @@ export const SCHEMA = [
     options: [['auto', 'Automatic'], ['mouse', 'Mouse & keyboard'], ['controller', 'Controller'], ['touch', 'Touchscreen']] },
   { key: 'sensitivity', tab: 'controls', input: 'mouse', label: 'Mouse sensitivity', type: 'range', min: 10, max: 300, step: 5, def: 100, fmt: pct },
   { key: 'invertY', tab: 'controls', input: 'mouse', label: 'Invert mouse Y', type: 'toggle', def: false },
-  { key: 'padSensitivity', tab: 'controls', input: 'controller', label: 'Stick look sensitivity', type: 'range', min: 25, max: 250, step: 5, def: 100, fmt: pct },
-  { key: 'padDeadZone', tab: 'controls', input: 'controller', label: 'Stick dead zone', type: 'range', min: 5, max: 35, step: 1, def: 16, fmt: pct },
+  { key: 'padLayout', tab: 'controls', input: 'controller', label: 'Controller layout', type: 'select', def: 'auto',
+    options: [['auto', 'Automatic'], ['standard', 'Standard'], ['xbox', 'Xbox Bluetooth (raw)'], ['ps5', 'DualSense (raw)']] },
+  { key: 'padTurnRate', tab: 'controls', input: 'controller', label: 'Horizontal turn speed', type: 'range', min: 45, max: 360, step: 5, def: 230, fmt: (v) => `${v}°/s` },
+  { key: 'padDeadZone', tab: 'controls', input: 'controller', label: 'Right stick dead zone', type: 'range', min: 3, max: 35, step: 1, def: 8, fmt: pct },
+  { key: 'padMoveDeadZone', tab: 'controls', input: 'controller', label: 'Left stick dead zone', type: 'range', min: 3, max: 35, step: 1, def: 10, fmt: pct },
+  { key: 'padPitch', tab: 'controls', input: 'controller', label: 'Vertical look speed', type: 'range', min: 25, max: 150, step: 5, def: 95, fmt: pct },
+  { key: 'padADS', tab: 'controls', input: 'controller', label: 'Aim-down-sights speed', type: 'range', min: 15, max: 150, step: 5, def: 80, fmt: pct },
+  { key: 'padMoveScale', tab: 'controls', input: 'controller', label: 'Controller walk speed', type: 'range', min: 55, max: 100, step: 5, def: 100, fmt: pct },
+  { key: 'padCurve', tab: 'controls', input: 'controller', label: 'Stick response curve', type: 'select', def: 'dynamic',
+    options: [['linear', 'Linear'], ['precision', 'Precision'], ['dynamic', 'Dynamic']] },
+  { key: 'padSmoothing', tab: 'controls', input: 'controller', label: 'Look smoothing', type: 'range', min: 0, max: 100, step: 5, def: 5, fmt: pct },
+  { key: 'padOuter', tab: 'controls', input: 'controller', label: 'Outer stick threshold', type: 'range', min: 65, max: 100, step: 5, def: 95, fmt: pct },
+  { key: 'padMenuRepeat', tab: 'controls', input: 'controller', label: 'Menu repeat interval', type: 'range', min: 60, max: 260, step: 10, def: 90, fmt: (v) => `${v} ms` },
   { key: 'padInvertY', tab: 'controls', input: 'controller', label: 'Invert stick Y', type: 'toggle', def: false },
   { key: 'touchSensitivity', tab: 'controls', input: 'touch', label: 'Swipe sensitivity', type: 'range', min: 25, max: 250, step: 5, def: 100, fmt: pct },
   { key: 'touchInvertY', tab: 'controls', input: 'touch', label: 'Invert swipe Y', type: 'toggle', def: false },
@@ -120,11 +130,20 @@ export class Settings {
     } catch {
       saved = {};
     }
+    const legacyPad = 'padTurnRate' in saved && !('padMoveDeadZone' in saved);
+    if (legacyPad) {
+      const previousDefaults = { padTurnRate: 135, padDeadZone: 16, padPitch: 75, padADS: 55, padMoveScale: 90,
+        padCurve: 'precision', padSmoothing: 20, padMenuRepeat: 120 };
+      for (const [key, value] of Object.entries(previousDefaults)) {
+        if (saved[key] === value) delete saved[key];
+      }
+    }
     for (const s of SCHEMA) {
       const fallback = s.key === 'preset' ? defaultPreset : (PRESETS[defaultPreset][s.key] ?? s.def);
       this.values[s.key] = s.persist !== false && s.key in saved ? saved[s.key] : fallback;
     }
     this.buildUI(tabsEl, bodyEl);
+    if (legacyPad) this.save();
   }
 
   // Apply every value once (call after the game is set up).
@@ -162,6 +181,12 @@ export class Settings {
   reset() {
     for (const s of SCHEMA) if (s.persist !== false) this.set(s.key, s.def, { fromPreset: true });
     this.set('preset', this.defaultPreset);
+  }
+
+  resetControllerTuning() {
+    for (const s of SCHEMA) {
+      if (s.input === 'controller' && (s.type === 'range' || s.key === 'padCurve')) this.set(s.key, s.def);
+    }
   }
 
   save() {
@@ -203,20 +228,49 @@ export class Settings {
       this.panels[t.id] = panel;
     }
     for (const s of SCHEMA) this.panels[s.tab].appendChild(this.buildRow(s));
+    this.pager = document.getElementById('settingsPager');
+    this.previousPage = document.getElementById('settingsPrev');
+    this.nextPage = document.getElementById('settingsNext');
+    this.pageNumber = document.getElementById('settingsPageNumber');
+    this.previousPage.onclick = () => { this.page--; this.renderPage(); };
+    this.nextPage.onclick = () => { this.page++; this.renderPage(); };
+    window.addEventListener('resize', () => this.renderPage());
     this.showTab('gameplay');
   }
 
   showTab(id) {
+    this.tab = id;
+    this.page = 0;
     for (const t of TABS) {
       this.tabButtons[t.id].classList.toggle('active', t.id === id);
       this.panels[t.id].style.display = t.id === id ? '' : 'none';
     }
+    this.renderPage();
   }
 
   showInput(mode) {
+    if (this.inputMode === mode) return;
+    this.inputMode = mode;
+    this.renderPage();
+  }
+
+  renderPage() {
+    const columns = window.innerWidth >= 560 ? 2 : 1;
+    // Reserve space for wrapped tab labels, long setting descriptions, and the pager.
+    const rows = Math.max(1, Math.min(8, Math.floor((window.innerHeight - 208) / 86)));
+    const size = columns * rows;
+    const visible = Object.values(this.controls).filter(({ schema }) => schema.tab === this.tab
+      && (!schema.input || schema.input === this.inputMode));
+    const pages = Math.max(1, Math.ceil(visible.length / size));
+    this.page = Math.max(0, Math.min(this.page, pages - 1));
+    const current = new Set(visible.slice(this.page * size, (this.page + 1) * size));
     for (const control of Object.values(this.controls)) {
-      if (control.schema.input) control.row.hidden = control.schema.input !== mode;
+      control.row.hidden = !current.has(control);
     }
+    this.pager.hidden = pages === 1;
+    this.previousPage.disabled = this.page === 0;
+    this.nextPage.disabled = this.page === pages - 1;
+    this.pageNumber.textContent = `${this.page + 1} / ${pages}`;
   }
 
   buildRow(s) {

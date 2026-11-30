@@ -16,11 +16,13 @@ import { ZombieManager } from './zombies.js';
 import { Game } from './game.js';
 import { Profile, LOADOUTS, dailyInfo } from './progression.js';
 import { installHeightFog, createGradePass } from './post.js';
-import { Multiplayer } from './multiplayer.js';
+import { Multiplayer, serverInfo } from './multiplayer.js';
+import { configureMap } from './layout.js';
 import { Lobby } from './lobby.js';
-import { ControllerHandler } from './controller_support.js';
+import { ControllerHandler, controllerLook } from './controller_support.js';
 import { TouchControls } from './touch.js';
-import { ControllerMenu, INPUT_NAMES, showControlGuide } from './control_menu.js';
+import { showControllerInput, ControllerMenu, INPUT_NAMES, showControlGuide } from './control_menu.js';
+import { KeyBindings, KeyBindingMenu } from './keybinds.js';
 
 installHeightFog(); // must run before any material compiles
 
@@ -53,21 +55,27 @@ await nextFrame();
 await nextFrame();
 
 // --- game objects ---------------------------------------------------------
-const world = new World(20261127); // change the seed for a different world
+const page = new URL(location.href);
+const roomMap = await serverInfo();
+const dailyMap = !roomMap && page.searchParams.get('run') === 'daily';
+const specifiedSeed = page.searchParams.get('seed');
+const soloSeed = specifiedSeed && /^(0|[1-9]\d{0,9})$/.test(specifiedSeed) && Number(specifiedSeed) <= 0xffffffff
+  ? Number(specifiedSeed) : crypto.getRandomValues(new Uint32Array(1))[0];
+const seed = roomMap?.mapSeed ?? soloSeed;
+configureMap(seed);
+const world = new World(seed);
 world.build(scene, renderer);
 
 const player = new Player(camera, world, renderer.domElement);
 player.setRotation(-0.6, 0.02);
 
 const hud = new HUD({
-  scoreEl: $('score'),
   hintEl: $('hint'),
   minimapCanvas: $('minimap'),
   crosshairEl: $('crosshair'),
   fpsEl: $('fps')
 });
 hud.bakeMap(world);
-hud.setScore(world.collected, world.coinTotal);
 
 const audio = new AudioEngine(); // starts on the first click (browser gesture rule)
 player.onStep = (surface, ratio) => audio.footstep(surface, ratio);
@@ -189,7 +197,6 @@ const settings = new Settings({
       case 'fog': world.fogStrength = v / 100; break;
       case 'minimapZoom': hud.zoom = v / 100; break;
       case 'showMinimap': hud.setVisible('minimap', v); break;
-      case 'showScore': hud.setVisible('score', v); break;
       case 'showCrosshair': hud.setVisible('crosshair', v); break;
       case 'showFps': hud.setVisible('fps', v); break;
       case 'sensitivity': player.sensitivity = v / 100; break;
@@ -217,6 +224,7 @@ function refreshMain() {
   const running = started && game.state === 'playing';
   $('btnPlay').textContent = running ? 'Resume' : 'Play';
   $('btnRestart').hidden = !running;
+  $('btnQuit').hidden = !running || net.connected;
   $('btnDaily').hidden = running;
   $('dailyInfo').hidden = running;
   const d = dailyInfo();
@@ -256,13 +264,13 @@ const lobby = new Lobby(net, {
   },
   onEnter: () => { audio.start(); started = false; },
   onLeft: () => {
+    started = false;
     game.reset();
     game.mode = 'normal';
     closeChat();
     if (document.pointerLockElement) document.exitPointerLock();
   }
 });
-window.addEventListener('pagehide', () => net.sendSave(true));
 
 const chatInput = $('chatInput');
 const chatForm = $('chatForm');
@@ -351,24 +359,25 @@ function closeMenu() {
 
 function requestPlay(event) {
   audio.start();
-  if (event?.pointerType) recordInput(event.pointerType === 'mouse' ? 'mouse' : 'touch');
-  if (inputMode !== 'mouse') { closeMenu(); return; }
+  if (event?.pointerType === 'mouse' || event?.pointerType === 'touch' || event?.pointerType === 'pen') {
+    recordInput(event.pointerType === 'mouse' ? 'mouse' : 'touch');
+  }
+  closeMenu();
+  if (inputMode === 'mouse') captureMouse();
+}
+
+function captureMouse() {
   const dom = renderer.domElement;
+  if (document.pointerLockElement === dom || !dom.requestPointerLock) return;
   try {
     const p = dom.requestPointerLock();
-    if (p && p.catch) {
-      p.catch(() => {
-        $('lockMsg').textContent = 'Couldn’t capture the mouse (browsers block it briefly after Esc) — click again.';
-      });
-    }
-  } catch {
-    $('lockMsg').textContent = 'Could not capture the mouse — click again.';
-  }
+    p?.catch?.(() => {}); // Canvas mouse look remains available without pointer lock.
+  } catch { /* Pointer lock is optional. */ }
 }
 
 game.onGameOver = (stats) => {
   const R = stats.records;
-  $('goRounds').textContent = `${stats.mode === 'daily' ? `Daily · ${stats.daily.mod.name} — ` : ''}You survived ${stats.round} round${stats.round === 1 ? '' : 's'}`;
+  $('goRounds').textContent = `${stats.mode === 'daily' ? `Daily · ${stats.daily.mod.name} — ` : ''}Reached round ${stats.round}`;
   const mins = Math.floor(stats.time / 60);
   const cells = [
     ['points earned', stats.earned.toLocaleString(), R.bestPoints],
@@ -395,39 +404,43 @@ game.onGameOver = (stats) => {
 
 document.addEventListener('pointerlockchange', () => {
   if (inputMode !== 'mouse') return;
-  if (document.pointerLockElement === renderer.domElement) closeMenu();
+  if (document.pointerLockElement === renderer.domElement) {
+    if (paused) closeMenu();
+  }
   else if (!paused) openMenu();
 });
 document.addEventListener('pointerlockerror', () => {
   $('lockMsg').textContent = 'Couldn’t capture the mouse (browsers block it briefly after Esc) — click again.';
 });
 
-function newRun(event) {
+function newRun(mode = 'normal') {
   game.reset();
-  game.state = 'menu';
-  requestPlay(event);
+  const target = new URL(location.href);
+  target.searchParams.delete('seed');
+  target.searchParams.set('run', mode);
+  location.replace(target);
 }
 
 $('btnPlay').addEventListener('click', (event) => {
   if (game.state !== 'playing' && game.state !== 'dying') game.mode = 'normal';
   requestPlay(event);
 });
-$('btnDaily').addEventListener('click', (event) => {
-  game.reset();
-  game.mode = 'daily';
-  requestPlay(event);
+$('btnDaily').addEventListener('click', () => {
+  newRun('daily');
 });
 $('btnLoadout').addEventListener('click', () => showPage('loadout'));
 $('btnBack3').addEventListener('click', () => showPage('main'));
-$('btnMain').addEventListener('click', () => {
+function quitRun() {
   game.reset();
-  game.mode = 'normal';
-  $('btnPlay').textContent = 'Play';
-  $('btnRestart').hidden = true;
-  showPage('main');
-});
-$('btnRestart').addEventListener('click', newRun);
-$('btnAgain').addEventListener('click', newRun);
+  const target = new URL(location.href);
+  target.searchParams.delete('seed');
+  target.searchParams.delete('run');
+  location.replace(target);
+}
+$('btnMain').addEventListener('click', quitRun);
+$('btnQuit').addEventListener('click', quitRun);
+$('btnRestart').addEventListener('click', () => newRun(game.mode));
+$('btnAgain').addEventListener('click', () => newRun(game.mode));
 $('btnSettings').addEventListener('click', () => showPage('settings'));
 $('btnGoSettings').addEventListener('click', () => showPage('settings'));
 $('btnControls').addEventListener('click', () => showPage('controls'));
@@ -446,11 +459,26 @@ let recentInput = touchMode ? 'touch' : 'mouse';
 let inputMode = recentInput;
 let guideMode = recentInput;
 let lastControllerSignature = '';
-let controllerFocused = true;
 const staging = () => net.connected && !net.session?.started;
 const playing = () => !paused && !staging() && game.state === 'playing';
 const canAct = () => playing() && chatForm.hidden && !game.downed;
+player.mouseLookEnabled = () => inputMode === 'mouse' && canAct();
+const bindings = new KeyBindings();
+const heldInputs = new Map();
+function updateBindingHints() {
+  keys.clear();
+  heldInputs.clear();
+  weapons.trigger = weapons.triggerPressed = weapons.ads = false;
+  hud.useBinding = bindings.label('KeyE', true);
+  const move = ['KeyW', 'KeyA', 'KeyS', 'KeyD'].map((id) => bindings.label(id, true)).join(' / ');
+  $('hint').textContent = `${move} move · ${bindings.label('Mouse0', true)} fire · ${bindings.label('Mouse2', true)} aim · ${bindings.label('KeyR', true)} reload · ${hud.useBinding} use · Esc pause`;
+}
+const keybindMenu = new KeyBindingMenu(bindings, $('keyBindingList'), $('keyBindingStatus'), updateBindingHints);
+updateBindingHints();
 const controllerMenu = new ControllerMenu($('gamepadKeyboard'));
+let smoothedPadLook = [0, 0];
+let padSprint = false;
+let padCrouch = false;
 const touch = new TouchControls($('touchControls'), {
   pause: openMenu,
   chat: openChat,
@@ -469,11 +497,38 @@ const touch = new TouchControls($('touchControls'), {
 });
 
 function refreshControlGuide() {
+  $('btnKeyBindings').hidden = guideMode !== 'mouse';
+  if (guideMode !== 'mouse') showKeyBindings(false);
+  $('btnUseController').hidden = guideMode !== 'controller';
+  $('btnFastController').hidden = guideMode !== 'controller';
+  $('btnUseController').textContent = settings.get('inputMode') === 'controller' ? 'Use automatic input' : 'Use controller';
   for (const button of pages.controls.querySelectorAll('[data-guide]')) {
     button.setAttribute('aria-pressed', String(button.dataset.guide === guideMode));
   }
-  showControlGuide(guideMode, controllerHandler);
+  showControlGuide(guideMode, controllerHandler, bindings);
 }
+
+function showKeyBindings(open) {
+  $('keyBindingPanel').hidden = !open;
+  $('controlGuideTable').hidden = open;
+  $('btnKeyBindings').setAttribute('aria-expanded', String(open));
+  $('btnKeyBindings').textContent = open ? 'Control guide' : 'Key bindings';
+  if (!open) keybindMenu.cancel();
+}
+
+$('btnKeyBindings').onclick = () => showKeyBindings($('keyBindingPanel').hidden);
+$('btnResetBindings').onclick = () => keybindMenu.reset();
+$('btnBack2').addEventListener('click', () => showKeyBindings(false));
+
+$('btnUseController').addEventListener('click', () => {
+  settings.set('inputMode', settings.get('inputMode') === 'controller' ? 'auto' : 'controller');
+  syncInputMode();
+  refreshControlGuide();
+});
+$('btnFastController').addEventListener('click', () => {
+  settings.resetControllerTuning();
+  $('btnFastController').textContent = 'Fast tuning applied';
+});
 
 for (const button of pages.controls.querySelectorAll('[data-guide]')) {
   button.addEventListener('click', () => {
@@ -482,8 +537,11 @@ for (const button of pages.controls.querySelectorAll('[data-guide]')) {
   });
 }
 
-function recordInput(mode) {
+function recordInput(mode, takeOver = false) {
   recentInput = mode;
+  if (takeOver && settings.get('inputMode') !== mode && settings.get('inputMode') !== 'auto') {
+    settings.set('inputMode', 'auto');
+  }
   syncInputMode();
 }
 
@@ -494,7 +552,10 @@ function syncInputMode() {
   inputMode = mode;
   touchMode = mode === 'touch';
   keys.clear();
+  heldInputs.clear();
   touch.clear();
+  padSprint = false;
+  padCrouch = false;
   weapons.trigger = weapons.triggerPressed = weapons.ads = false;
   if (mode !== 'mouse' && document.pointerLockElement === renderer.domElement) document.exitPointerLock();
   guideMode = mode;
@@ -512,60 +573,90 @@ function refreshInput() {
   $('waitingForHost').hidden = !staging() || paused;
   touch.root.querySelector('[data-touch="chat"]').hidden = !net.connected;
 }
+function handleMouseAction(action, held, repeat = false) {
+  if (held) keys.add(action);
+  else keys.delete(action);
+  if (action === 'Mouse0') {
+    weapons.trigger = held && canAct();
+    if (weapons.trigger && !repeat) weapons.triggerPressed = true;
+  }
+  if (action === 'Mouse2') weapons.ads = held && canAct();
+  if (!held || repeat || !canAct()) return;
+  if (action === 'KeyR') weapons.reload();
+  if (action === 'KeyE') game.interact();
+  if (action === 'KeyV') weapons.melee();
+  if (action === 'Digit1') weapons.select(0);
+  if (action === 'Digit2') weapons.select(1);
+}
+
+function pressBoundInput(code, action, repeat) {
+  const alreadyHeld = [...heldInputs.values()].includes(action);
+  heldInputs.set(code, action);
+  handleMouseAction(action, true, repeat || alreadyHeld);
+}
+
+function releaseBoundInput(code) {
+  const action = heldInputs.get(code);
+  if (!action) return;
+  heldInputs.delete(code);
+  if (inputMode === 'mouse' && ![...heldInputs.values()].includes(action)) handleMouseAction(action, false);
+}
+
 window.addEventListener('keydown', (e) => {
+  if (!pages.controls.hidden && !e.repeat && keybindMenu.capture(e.code)) {
+    e.preventDefault();
+    return;
+  }
+  const action = bindings.action(e.code);
   if (paused && !['Escape', 'Tab', 'Enter', 'Space'].includes(e.code) && !e.target.matches?.('input, select, textarea')) recordInput('mouse');
   if (paused) {
     if (e.code === 'Escape' && (pages.settings.hidden === false || pages.controls.hidden === false)) showPage(backPage);
     return;
   }
-  if (net.connected && (e.code === 'KeyT' || e.code === 'Enter')) {
+  if (net.connected && chatForm.hidden && action === 'KeyT') {
     e.preventDefault();
     openChat();
     return;
   }
+  if (!chatForm.hidden) return;
+  if (e.code === 'Escape' && !document.pointerLockElement) { openMenu(); return; }
+  if (inputMode !== 'mouse' && action) recordInput('mouse', true);
   if (inputMode !== 'mouse') {
     if (e.code === 'Escape') openMenu();
     return;
   }
-  if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+  if (action) e.preventDefault();
   if (e.code === 'Minus') { settings.bump('fog', -10); e.preventDefault(); }
   if (e.code === 'Equal') { settings.bump('fog', 10); e.preventDefault(); }
-  if (playing() && !e.repeat && !game.downed) {
-    if (e.code === 'KeyR') weapons.reload();
-    if (e.code === 'KeyE' || e.code === 'KeyF') game.interact();
-    if (e.code === 'KeyV' || e.code === 'KeyQ') weapons.melee();
-    if (e.code === 'Digit1') weapons.select(0);
-    if (e.code === 'Digit2') weapons.select(1);
-  }
-  keys.add(e.code);
+  if (action) pressBoundInput(e.code, action, e.repeat);
 });
-window.addEventListener('keyup', (e) => keys.delete(e.code));
-window.addEventListener('focus', () => { controllerFocused = true; });
+window.addEventListener('keyup', (e) => releaseBoundInput(e.code));
 window.addEventListener('blur', () => {
-  controllerFocused = false;
   keys.clear();
+  heldInputs.clear();
   touch.clear();
   weapons.trigger = weapons.triggerPressed = weapons.ads = false;
 });
 
 document.addEventListener('pointerdown', (e) => {
-  if (!paused && e.target === renderer.domElement && e.pointerType === 'mouse' && inputMode !== 'mouse' && settings.get('inputMode') === 'auto') {
-    recordInput('mouse');
-    openMenu();
-    requestPlay(e);
+  if (!paused && e.target === renderer.domElement && e.pointerType === 'mouse') {
+    if (inputMode !== 'mouse') recordInput('mouse', true);
+    captureMouse();
     return;
   }
-  if (paused || e.pointerType !== 'mouse') recordInput(e.pointerType === 'mouse' ? 'mouse' : 'touch');
+  if (!paused && e.pointerType !== 'mouse') recordInput('touch');
 }, { capture: true });
 document.addEventListener('mousedown', (e) => {
+  if (!pages.controls.hidden && !e.target.closest?.('button') && keybindMenu.capture(`Mouse${e.button}`)) {
+    e.preventDefault();
+    return;
+  }
   if (inputMode !== 'mouse' || !canAct()) return;
-  if (e.button === 0) { weapons.trigger = true; weapons.triggerPressed = true; }
-  if (e.button === 2) weapons.ads = true;
+  const action = bindings.action(`Mouse${e.button}`);
+  if (!action) return;
+  pressBoundInput(`Mouse${e.button}`, action);
 });
-document.addEventListener('mouseup', (e) => {
-  if (e.button === 0) weapons.trigger = false;
-  if (e.button === 2) weapons.ads = false;
-});
+document.addEventListener('mouseup', (e) => releaseBoundInput(`Mouse${e.button}`));
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('wheel', (e) => {
   if (inputMode === 'mouse' && canAct()) weapons.cycle(e.deltaY > 0 ? 1 : -1);
@@ -587,43 +678,63 @@ const sightOrigin = new THREE.Vector3();
 openMenu();
 $('loading').classList.add('done');
 lobby.start();
+if (!roomMap && page.searchParams.has('run')) {
+  page.searchParams.delete('run');
+  history.replaceState(null, '', page);
+  game.mode = dailyMap ? 'daily' : 'normal';
+  audio.start();
+  closeMenu();
+  window.addEventListener('keydown', () => audio.start(), { once: true });
+  renderer.domElement.addEventListener('pointerdown', (event) => {
+    audio.start();
+    if (event.pointerType === 'mouse' && inputMode === 'mouse') captureMouse();
+  }, { once: true });
+}
 
 renderer.setAnimationLoop(() => {
-  const realDt = Math.min(clock.getDelta(), 0.05);
-  lastDrawn = performance.now();
-  if (!window.game.manual) frame(realDt); // manual = driven by game.step() (testing)
+  const elapsed = clock.getDelta();
+  const now = performance.now();
+  const roundDt = net.connected ? (now - Math.max(lastDrawn, lastBackgroundFrame)) / 1000 : elapsed;
+  lastDrawn = now;
+  if (!window.game.manual) frame(Math.min(elapsed, 0.05), true, roundDt); // manual = driven by game.step() (testing)
 });
 // Browsers stop animation frames in hidden tabs, which would freeze the world
 // for everyone if the host switched windows. A worker timer keeps it ticking.
 const ticker = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 50)'], { type: 'text/javascript' })));
-let lastTick = performance.now();
+let lastBackgroundFrame = 0;
 let lastDrawn = performance.now();
 ticker.onmessage = () => {
   const now = performance.now();
-  const step = Math.min((now - lastTick) / 1000, 0.1);
-  lastTick = now;
-  // no animation frame lately (minimised, covered or throttled window)
-  if (net.connected && !window.game.manual && now - lastDrawn > 200) frame(step, false);
+  // No animation frame lately (minimised, covered or throttled window).
+  if (net.connected && !window.game.manual && now - lastDrawn > 200) {
+    const elapsed = (now - Math.max(lastDrawn, lastBackgroundFrame)) / 1000;
+    lastBackgroundFrame = now;
+    frame(Math.min(elapsed, 0.1), false, elapsed);
+  }
 };
 // Advance the simulation by hand (testing): game.step(seconds, render?)
 window.game.step = (seconds, render = false) => {
   for (let t = 0; t < seconds; t += 1 / 30) frame(1 / 30, render);
 };
 
-function frame(realDt, render = true) {
+function frame(realDt, render = true, elapsed = realDt) {
   // Loaded while the window had no size (minimised / hidden): fix the
   // projection as soon as there is one, or the view stays blank.
   if (!Number.isFinite(camera.aspect) && window.innerHeight > 0) window.dispatchEvent(new Event('resize'));
-  controllerHandler.update(settings.get('padDeadZone') / 100);
-  const controllerUsable = controllerFocused && document.visibilityState !== 'hidden';
-  if (controllerHandler.active && controllerUsable && !touch.releases.size) recordInput('controller');
+  // Visible browser app windows can report no document focus while still
+  // delivering controller input. Let the browser gate access to the device.
+  const controllerUsable = document.visibilityState !== 'hidden';
+  controllerHandler.update(settings.get('padDeadZone') / 100, controllerUsable ? undefined : [], undefined,
+    settings.get('padLayout'), settings.get('padMoveDeadZone') / 100);
+  if (controllerHandler.intent && controllerUsable && !touch.releases.size) recordInput('controller');
   if (!controllerHandler.pad && recentInput === 'controller') recentInput = matchMedia('(pointer: coarse)').matches ? 'touch' : 'mouse';
   syncInputMode();
   const controllerSignature = `${controllerHandler.access}|${controllerHandler.seen?.id}|${controllerHandler.mapping}|${controllerHandler.receivedInput}`;
   if (!pages.controls.hidden && guideMode === 'controller' && controllerSignature !== lastControllerSignature) refreshControlGuide();
   lastControllerSignature = controllerSignature;
+  if (!pages.controls.hidden && guideMode === 'controller') showControllerInput(controllerHandler);
   player.lookScale = THREE.MathUtils.lerp(1, adsSensitivity, weapons.adsT);
-  const padMotion = inputMode === 'controller' && controllerUsable ? handleControllerInput(realDt) : null;
+  const padMotion = inputMode === 'controller' && controllerUsable ? handleControllerInput(Math.min(elapsed, 0.1)) : null;
   // a shared world can't be paused: only your own controls stop
   const waiting = staging();
   const dt = waiting || (paused && !net.connected) ? 0 : realDt;
@@ -639,19 +750,10 @@ function frame(realDt, render = true) {
   const motion = canAct() ? (touchMode ? touch : padMotion) : null;
   player.update(dt, inputMode === 'mouse' && canAct() ? keys : noKeys, world.day, motion);
   touch.jumpQueued = false;
-  const before = net.connected ? world.coins.map((c) => c.id) : null;
-  const collectedNow = world.update(dt, player.pos, camera, !waiting);
-  if (before && collectedNow) {
-    const left = new Set(world.coins.map((c) => c.id));
-    for (const id of before) if (!left.has(id)) net.coinCollected(id);
-  }
-  for (let i = 0; i < collectedNow; i++) {
-    audio.coin();
-    game.addPoints(250);
-  }
+  world.update(dt, player.pos, camera);
   game.useHeld = canAct() && (inputMode === 'mouse' ? keys.has('KeyE') || keys.has('KeyF')
     : touchMode ? touch.held.has('use') : !!padMotion?.use);
-  if (!waiting) game.update(dt);
+  if (!waiting) game.update(dt, paused && !net.connected ? 0 : elapsed);
   weapons.setLighting({
     sunDir: world.sun.position.clone().sub(world.sunTarget.position).normalize(),
     sunColor: world.sun.color,
@@ -685,7 +787,6 @@ function frame(realDt, render = true) {
 
   audio.setDay(world.day);
   audio.ambience(dt);
-  hud.setScore(world.collected, world.coinTotal);
   hud.tickFps(realDt);
 
   // Dynamic crosshair: the gap reflects current weapon spread.
@@ -720,12 +821,18 @@ function frame(realDt, render = true) {
 
 function handleControllerInput(dt) {
   const pad = controllerHandler;
+  const repeat = settings.get('padMenuRepeat');
+  if (!canAct()) {
+    smoothedPadLook = [0, 0];
+    padSprint = false;
+    padCrouch = false;
+  }
   if (!pad.pad) {
     weapons.trigger = weapons.ads = false;
     return null;
   }
   if ($('browserUpdate').open) {
-    controllerMenu.update(pad, $('browserUpdate'), () => $('browserUpdateLater').click());
+    controllerMenu.update(pad, $('browserUpdate'), () => $('browserUpdateLater').click(), repeat);
     return null;
   }
   if (pad.pressed('menu') && !controllerMenu.dialog.open) {
@@ -735,30 +842,41 @@ function handleControllerInput(dt) {
     return null;
   }
   if (paused || !chatForm.hidden || controllerMenu.dialog.open) {
-    const scope = chatForm.hidden ? menu : chatForm;
+    const scope = chatForm.hidden ? menu.querySelector('.menu-card:not([hidden])') : chatForm;
     controllerMenu.update(pad, scope, () => {
       if (!chatForm.hidden) closeChat();
       else if (!pages.main.hidden) return;
       else if (!pages.settings.hidden) showPage(backPage);
       else showPage('main');
-    });
+    }, repeat);
     return null;
   }
   if (pad.pressed('up') && net.connected) { openChat(); return null; }
   weapons.trigger = canAct() && pad.held('fire');
   weapons.ads = canAct() && pad.held('aim');
   if (!canAct()) return null;
+  if (pad.pressed('sprint')) {
+    padSprint = !padSprint;
+    if (padSprint) padCrouch = false;
+  }
+  if (pad.pressed('east')) {
+    padCrouch = !padCrouch;
+    if (padCrouch) padSprint = false;
+  }
   if (pad.pressed('fire')) weapons.triggerPressed = true;
   if (pad.pressed('west')) weapons.reload();
   if (pad.pressed('use')) game.interact();
-  if (pad.pressed('east') || pad.pressed('melee')) weapons.melee();
-  if (pad.pressed('north') || pad.pressed('right')) weapons.cycle(1);
+  if (pad.pressed('melee')) weapons.melee();
+  if (pad.pressed('swap') || pad.pressed('right')) weapons.cycle(1);
   if (pad.pressed('left')) weapons.cycle(-1);
-  const lookSpeed = 1550 * dt;
-  player.look(pad.look[0] * lookSpeed, pad.look[1] * lookSpeed,
-    settings.get('padSensitivity') / 100, settings.get('padInvertY'));
-  return { x: pad.move[0], y: pad.move[1], jump: pad.held('south'),
-    sprint: pad.held('sprint'), use: pad.held('use') };
+  smoothedPadLook = controllerLook(pad.look, smoothedPadLook, dt, settings.get('padCurve'),
+    settings.get('padSmoothing') * 0.0015, settings.get('padOuter') / 100);
+  const ads = THREE.MathUtils.lerp(1, settings.get('padADS') / 100, weapons.adsT);
+  const lookSpeed = THREE.MathUtils.degToRad(settings.get('padTurnRate')) * dt * ads;
+  player.turn(smoothedPadLook[0] * lookSpeed, smoothedPadLook[1] * lookSpeed * settings.get('padPitch') / 100,
+    settings.get('padInvertY'));
+  return { x: pad.move[0], y: pad.move[1], jump: pad.pressed('south'), walkScale: settings.get('padMoveScale') / 100,
+    sprint: padSprint, crouch: padCrouch, use: pad.held('use') };
 }
 
 export { WEAPONS };

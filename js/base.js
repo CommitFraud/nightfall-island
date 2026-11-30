@@ -3,7 +3,7 @@
 // Layout data lives in layout.js; collisions/bullets use the same pieces.
 import * as THREE from 'three';
 import { mergeGeometries } from './three-BufferGeometryUtils.js';
-import { ZONES, GATES, WALLS, GATE_W, WINDOW_W, WALL_H, SILL_H, zoneAt, zoneIndex, zoneDistance } from './layout.js';
+import { ZONES, GATES, WALLS, GATE_W, WINDOW_W, WINDOW_APPROACH, WALL_H, SILL_H, zoneAt, zoneIndex, zoneDistance } from './layout.js';
 import { label } from './sprites.js';
 
 const BOARDS = 5;
@@ -290,6 +290,8 @@ export class Base {
       const win = {
         seg: w, zone: w.inner, x: c.x, z: c.z, y: ground,
         nx: w.nx, nz: w.nz,
+        spawn: { x: c.x + w.nx * WINDOW_APPROACH, z: c.z + w.nz * WINDOW_APPROACH },
+        spawns: 0,
         out: new THREE.Vector3(out.x, W.getHeight(out.x, out.z), out.z),
         in: new THREE.Vector3(inn.x, W.getHeight(inn.x, inn.z), inn.z),
         boards: [], busy: null
@@ -376,13 +378,14 @@ export class Base {
     });
   }
 
-  setGateLabel(gate, round) {
+  setGateLabel(gate, round, players = 1) {
     const g = gate.def;
-    const sealed = g.round && round < g.round;
-    const key = sealed ? `s${g.round}` : `p${g.price}`;
+    const needPlayers = players < g.minPlayers;
+    const sealed = needPlayers || (g.round && round < g.round);
+    const key = needPlayers ? `team${g.minPlayers}` : sealed ? `s${g.round}` : `p${g.price}`;
     if (gate.tagKey === key) return;
     gate.tagKey = key;
-    const t = label(ZONES[gate.b].name, sealed ? `Sealed until round ${g.round}` : `${g.price}  ·  open gate`, sealed ? '#c9b8a8' : '#ffe9b0');
+    const t = label(ZONES[gate.b].name, needPlayers ? `${g.minPlayers} players required` : sealed ? `Sealed until round ${g.round}` : `${g.price}  ·  open gate`, sealed ? '#c9b8a8' : '#ffe9b0');
     gate.tag.material.map.dispose();
     gate.tag.material.map = t.material.map;
     gate.tag.material.needsUpdate = true;
@@ -401,6 +404,7 @@ export class Base {
     }
     for (const w of this.windows) {
       w.busy = null;
+      w.spawns = 0;
       for (const b of w.boards) { b.present = true; b.anim = null; }
     }
     this.refreshBoards(true);
@@ -457,9 +461,11 @@ export class Base {
     return this.windows.filter((w) => this.zoneOpen[w.zone]);
   }
 
-  // Spawn window: weighted toward windows near the player.
+  // Rotate through the usable windows before favoring one a second time.
   pickWindow(p, random = Math.random) {
-    const list = this.activeWindows();
+    const active = this.activeWindows();
+    const leastUsed = Math.min(...active.map((w) => w.spawns));
+    const list = active.filter((w) => w.spawns === leastUsed);
     if (!list.length) return null;
     const ws = list.map((w) => 1 / Math.pow(1 + Math.hypot(w.x - p.x, w.z - p.z) / 12, 2.2));
     let r = random() * ws.reduce((a, b) => a + b, 0);
@@ -525,9 +531,9 @@ export class Base {
   }
 
   // --- per frame ------------------------------------------------------------------
-  update(dt, round) {
+  update(dt, round, players) {
     for (const g of this.gates) {
-      if (!g.open) { this.setGateLabel(g, round); continue; }
+      if (!g.open) { this.setGateLabel(g, round, players); continue; }
       if (g.openT < 1) {
         g.openT = Math.min(1, g.openT + dt / 1.3);
         const k = 1 - Math.pow(1 - g.openT, 3);

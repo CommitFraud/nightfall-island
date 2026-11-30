@@ -2,9 +2,7 @@
 
 start.bat runs this. It serves the game to this computer only, and when you
 click "Host" in the menu it also opens a world to friends on your network,
-reachable with a join code. Like a self-hosted Minecraft world, the host
-keeps all the data: worlds/<name>/world.json holds gates, coins and every
-player's points, guns, perks and position, by name.
+reachable with a join code. Each match has its own temporary state.
 """
 import argparse
 import asyncio
@@ -27,7 +25,7 @@ from urllib.parse import urlsplit
 import updater
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-PROTOCOL = 3
+PROTOCOL = 11
 DAY_LENGTH = 720.0            # seconds per day/night cycle, shared by everyone
 MAX_MESSAGE = 32 * 1024
 NAME_RE = re.compile(r"^[A-Za-z0-9 _\-]{1,16}$")
@@ -41,9 +39,10 @@ STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; ch
                 ".png": "image/png"}
 APP_FILES = {"index.html", "manifest.webmanifest", "service-worker.js",
              "icon-192.png", "icon-512.png", "nightfall-island-logo.png"}
-WEAPON_IDS = {"pistol", "smg", "shotgun", "rifle", "dmr", "lmg", "plasma"}
-PERK_IDS = {"ironhide", "quickhands", "swift", "hollow"}
-GATE_COUNT, COIN_COUNT = 4, 12
+WEAPON_IDS = {"pistol", "smg", "shotgun", "rifle", "dmr", "lmg", "plasma",
+              "marshal", "courier", "breach", "sentinel", "surveyor"}
+GATE_COUNT = 8
+GATE_TEAM_SIZE = {4: 2, 5: 3, 6: 4}
 CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # no I, L, O or U to misread
 
 
@@ -64,29 +63,6 @@ def num(value, low, high, default=0.0):
     return max(low, min(high, value))
 
 
-def clean_save(data):
-    """Keep only well-formed fields of a player's saved state."""
-    if not isinstance(data, dict):
-        return None
-    pos = data.get("pos")
-    if not (isinstance(pos, list) and len(pos) == 3):
-        return None
-    inventory = []
-    for w in (data.get("inventory") or [])[:2]:
-        if isinstance(w, dict) and w.get("id") in WEAPON_IDS:
-            inventory.append({"id": w["id"], "mag": int(num(w.get("mag"), 0, 300)),
-                              "reserve": int(num(w.get("reserve"), 0, 500)), "up": bool(w.get("up"))})
-    perks = data.get("perks") if isinstance(data.get("perks"), list) else []
-    return {
-        "pos": [num(v, -200, 200) for v in pos],
-        "yaw": num(data.get("yaw"), -1e6, 1e6),
-        "points": int(num(data.get("points"), 0, 10_000_000)),
-        "inventory": inventory,
-        "index": int(num(data.get("index"), 0, 1)),
-        "perks": [p for p in perks if p in PERK_IDS],
-    }
-
-
 def clean_state(s):
     """A live position update relayed to the other players."""
     if not isinstance(s, dict) or not (isinstance(s.get("p"), list) and len(s["p"]) == 3):
@@ -99,6 +75,7 @@ def clean_state(s):
         "up": bool(s.get("up")),
         "sh": int(num(s.get("sh"), 0, 1e9)),
         "dn": int(num(s.get("dn"), 0, 2)),
+        "cr": s.get("cr") is True,
     }
 
 
@@ -107,8 +84,7 @@ class World:
         self.name = name
         self.dir = os.path.join(folder, name)
         self.path = os.path.join(self.dir, "world.json")
-        self.data = {"name": name, "created": time.strftime("%Y-%m-%d %H:%M"), "clock": 0.0,
-                     "gates": [], "coins": [], "players": {}}
+        self.data = {"name": name, "created": time.strftime("%Y-%m-%d %H:%M"), "clock": 0.0}
         self.dirty = False
         os.makedirs(self.dir, exist_ok=True)
         if os.path.exists(self.path):
@@ -119,9 +95,6 @@ class World:
                 # never overwrite a world we couldn't read
                 sys.exit(f"Could not read {self.path}: {error}")
         else:
-            self.dirty = True
-        if not re.fullmatch(r"[0-9a-f]{6}", str(self.data.get("secret", ""))):
-            self.data["secret"] = secrets.token_hex(3)  # part of the join code
             self.dirty = True
         self.started = time.monotonic() - float(self.data.get("clock", 0))
         self.save()
@@ -221,7 +194,8 @@ class Server:
 
     def __init__(self, world, max_players):
         self.world = world
-        self.password = world.data["secret"]
+        self.password = secrets.token_hex(3)
+        self.map_seed = secrets.randbits(32)
         self.codes = []
         self.max_players = max_players
         self.clients = set()
@@ -229,6 +203,8 @@ class Server:
         self.failures = {}  # address -> (count, time of last failure)
         self.authority = 0  # the player whose game runs the zombies
         self.started = False
+        self.ended = False
+        self.gates = []
         self.public_origin = ""
         self.public_secret = ""
         self.public_invite = ""
@@ -274,7 +250,8 @@ class Server:
             elif path == "/api/info":
                 info = {"server": "nightfall", "protocol": PROTOCOL, "world": self.world.name,
                         "version": updater.current_version(ROOT),
-                        "players": len(self.players()), "max": self.max_players}
+                        "players": len(self.players()), "max": self.max_players, "ended": self.ended,
+                        "mapSeed": self.map_seed}
                 # readable from a friend's own game page, to check the host is reachable
                 self.respond(writer, 200, json.dumps(info).encode(), "application/json",
                              head_only=method == "HEAD", cors=not public)
@@ -357,6 +334,8 @@ class Server:
             print(f"  {client.name} left")
             self.broadcast({"t": "leave", "id": client.id, "name": client.name})
             client.name = None
+            if self.started and client.id == self.authority:
+                self.end_match("The host left. This run has ended.")
             self.elect()
             if not self.players():
                 self.started = False
@@ -364,6 +343,14 @@ class Server:
             self.send_lobby()
             self.world.save()
         client.writer.close()
+
+    def end_match(self, reason):
+        if self.ended:
+            return
+        self.ended = True
+        self.started = False
+        self.gates.clear()
+        self.broadcast({"t": "ended", "reason": reason})
 
     # --- game messages ---------------------------------------------------
     def message(self, client, msg):
@@ -373,7 +360,8 @@ class Server:
         kind = msg.get("t")
         if client.name is None:
             return kind == "join" and self.join(client, msg)
-        data = self.world.data
+        if self.ended:
+            return False
         if kind == "ready" and not self.started:
             client.ready = msg.get("ready") is True
             self.send_lobby()
@@ -392,42 +380,37 @@ class Server:
             if state:
                 client.state = state
                 self.broadcast({"t": "state", "id": client.id, "s": state}, skip=client)
-        elif kind == "save":
-            save = clean_save(msg.get("data"))
-            if save:
-                data["players"][client.name.lower()] = {"name": client.name, **save}
-                self.world.dirty = True
-        elif kind in ("gate", "coin"):
+        elif kind == "gate":
             i = msg.get("i")
-            key, count = ("gates", GATE_COUNT) if kind == "gate" else ("coins", COIN_COUNT)
-            if type(i) is int and 0 <= i < count and i not in data[key]:
-                data[key].append(i)
-                self.world.dirty = True
+            if (type(i) is int and 0 <= i < GATE_COUNT and i not in self.gates
+                    and len(self.players()) >= GATE_TEAM_SIZE.get(i, 1)):
+                self.gates.append(i)
                 self.broadcast({"t": kind, "i": i, "name": client.name}, skip=client)
-        elif kind in ("sim", "power", "over", "award", "hurt"):
+        elif kind in ("sim", "power", "over", "award", "hurt", "camp", "grab"):
             # only the authority may speak for the world
             if client.id != self.authority:
                 return True
             if kind == "sim":
-                data["round"] = int(num(msg.get("r"), 0, 10000))
                 self.broadcast(msg, skip=client)
             elif kind == "power":
                 self.broadcast(msg, skip=client)
             elif kind == "over":
-                # the team was overrun: the world starts a fresh game
-                data.update({"round": 0, "gates": [], "players": {}})
-                self.world.dirty = True
-                self.broadcast(msg, skip=client)
+                self.end_match("The team was overrun. This run has ended.")
             else:
                 target = self.by_id(msg.get("to"))
                 if target:
+                    if kind == "grab":
+                        point = msg.get("from")
+                        if not isinstance(point, list) or len(point) != 3:
+                            return True
+                        msg["from"] = [num(value, -250, 250) for value in point]
                     target.send(msg)
         elif kind in ("hit", "repair", "pickup"):
             boss = self.by_id(self.authority)
             if boss and boss is not client:
                 msg["from"] = client.id
                 if kind == "hit":
-                    msg["d"] = num(msg.get("d"), 0, 1e7)
+                    msg["d"] = num(msg.get("d"), 0, 1600)
                     point, direction = msg.get("point"), msg.get("dir")
                     if not all(isinstance(v, list) and len(v) == 3 for v in (point, direction)):
                         return True
@@ -464,6 +447,12 @@ class Server:
         if not password or not hmac.compare_digest(given, password.encode()):
             self.failures[failure_key] = (count + 1, now)
             return self.refuse(client, "That join code is not right for this world.")
+        if msg.get("seed") != self.map_seed:
+            return self.refuse(client, "Your map does not match this lobby. Reload the invite and try again.")
+        if self.ended:
+            return self.refuse(client, "This run has ended. Ask for a new invite.")
+        if self.started:
+            return self.refuse(client, "This run has already started. Join the next lobby.")
         name = " ".join(str(msg.get("name", "")).split())
         if not NAME_RE.match(name):
             return self.refuse(client, "Names are 1-16 letters, numbers, spaces, - or _.")
@@ -474,13 +463,12 @@ class Server:
         client.id, client.name = self.next_id, name
         self.next_id += 1
         self.elect()
-        data = self.world.data
         client.send({
             "t": "welcome", "id": client.id, "name": name, "world": self.world.name,
             "players": [{"id": c.id, "name": c.name, "s": c.state} for c in self.players() if c is not client],
-            "gates": data["gates"], "coins": data["coins"],
-            "authority": self.authority, "round": data.get("round", 0),
-            "save": data["players"].get(name.lower()), "time": self.world.time_of_day(),
+            "gates": self.gates,
+            "authority": self.authority, "round": 0,
+            "time": self.world.time_of_day(),
             "dayLength": DAY_LENGTH, "codes": self.codes,
             "publicInvite": self.public_invite,
         })
@@ -552,14 +540,14 @@ class Launcher:
 
     async def open_world(self, name):
         async with self.lock:
-            if self.host and self.host.world.name == name:
+            if self.host and not self.host.ended and self.host.world.name == name:
                 return self.host
             self.close_world()
             world = World(self.args.worlds_dir, name)
             server = Server(world, self.args.max)
             self.listener, port = await listen(server.handle, self.args.lan_bind, self.args.game_port)
             addresses = lan_addresses() if self.args.lan_bind == "0.0.0.0" else [self.args.lan_bind]
-            server.codes = [{"address": a, "code": make_code(a, port, world.data["secret"])} for a in addresses]
+            server.codes = [{"address": a, "code": make_code(a, port, server.password)} for a in addresses]
             server.port = port
             self.host = server
             self.task = asyncio.ensure_future(server.housekeeping())

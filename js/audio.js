@@ -2,6 +2,20 @@
 // with the Web Audio API: wind, birds (day) / crickets (night), footsteps
 // that vary by surface, jump/land thuds, and a coin pickup chime.
 
+const GUN_REPORTS = {
+  pistol: [0.105, 4600, 1150, 187, 0.48, 0.18, 0.28],
+  marshal: [0.153, 3900, 840, 146, 0.61, 0.27, 0.44],
+  smg: [0.075, 5100, 1400, 218, 0.35, 0.13, 0.18],
+  courier: [0.066, 6100, 1650, 233, 0.37, 0.10, 0.17],
+  shotgun: [0.235, 2850, 470, 92, 0.65, 0.42, 0.55],
+  breach: [0.171, 3350, 610, 111, 0.58, 0.32, 0.41],
+  rifle: [0.140, 5300, 970, 151, 0.55, 0.24, 0.39],
+  sentinel: [0.126, 5700, 1120, 166, 0.50, 0.20, 0.32],
+  dmr: [0.175, 5200, 730, 127, 0.61, 0.33, 0.52],
+  surveyor: [0.210, 6000, 580, 104, 0.67, 0.39, 0.69],
+  lmg: [0.150, 3900, 650, 115, 0.57, 0.33, 0.43]
+};
+
 export class AudioEngine {
   constructor() {
     this.ctx = null;
@@ -257,25 +271,6 @@ export class AudioEngine {
     o.stop(t + 0.25);
   }
 
-  coin() {
-    if (!this.ctx) return;
-    const ctx = this.ctx;
-    const t = ctx.currentTime;
-    [1250, 1680].forEach((freq, i) => {
-      const s = t + i * 0.09;
-      const o = ctx.createOscillator();
-      o.type = 'triangle';
-      o.frequency.value = freq;
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.0001, s);
-      g.gain.linearRampToValueAtTime(0.12, s + 0.01);
-      g.gain.exponentialRampToValueAtTime(0.001, s + 0.12);
-      o.connect(g).connect(this.sfxBus);
-      o.start(s);
-      o.stop(s + 0.14);
-    });
-  }
-
   // --- combat sound kit ----------------------------------------------------
   // Filtered noise burst. Returns nothing; everything is fire-and-forget.
   noiseHit({ t = 0, dur = 0.2, vol = 0.3, type = 'lowpass', freq = 1500, freqEnd = null, q = 0.7, bus = null, pan = 0 } = {}) {
@@ -327,49 +322,25 @@ export class AudioEngine {
     o.stop(s + dur + 0.05);
   }
 
-  gun(kind) {
+  gun(kind, { distance = 0, pan = 0, covered = false } = {}) {
     if (!this.ctx) return;
-    const v = (x) => x * (0.9 + Math.random() * 0.2);
-    switch (kind) {
-      case 'pistol':
-        this.noiseHit({ dur: 0.16, vol: v(0.55), freq: 3200, freqEnd: 600 });
-        this.tone({ dur: 0.1, vol: 0.35, freq: 180, freqEnd: 60 });
-        this.noiseHit({ t: 0.02, dur: 0.35, vol: 0.08, freq: 900, freqEnd: 200 });
-        break;
-      case 'smg':
-        this.noiseHit({ dur: 0.1, vol: v(0.42), freq: 4000, freqEnd: 900 });
-        this.tone({ dur: 0.07, vol: 0.25, freq: 160, freqEnd: 70 });
-        break;
-      case 'rifle':
-        this.noiseHit({ dur: 0.15, vol: v(0.55), freq: 3000, freqEnd: 500 });
-        this.tone({ dur: 0.12, vol: 0.4, freq: 140, freqEnd: 45 });
-        this.noiseHit({ t: 0.03, dur: 0.4, vol: 0.07, freq: 700, freqEnd: 150 });
-        break;
-      case 'dmr':
-        // heavy, sharp crack with a long rolling tail
-        this.noiseHit({ dur: 0.2, vol: v(0.75), freq: 3600, freqEnd: 450 });
-        this.tone({ dur: 0.16, vol: 0.5, freq: 120, freqEnd: 38 });
-        this.noiseHit({ t: 0.04, dur: 0.8, vol: 0.1, freq: 600, freqEnd: 110 });
-        break;
-      case 'lmg':
-        this.noiseHit({ dur: 0.17, vol: v(0.6), freq: 2400, freqEnd: 400 });
-        this.tone({ dur: 0.15, vol: 0.5, freq: 120, freqEnd: 40 });
-        break;
-      case 'shotgun':
-        this.noiseHit({ dur: 0.35, vol: v(0.8), freq: 2200, freqEnd: 250 });
-        this.tone({ dur: 0.25, vol: 0.6, freq: 110, freqEnd: 35 });
-        this.noiseHit({ t: 0.05, dur: 0.6, vol: 0.12, freq: 600, freqEnd: 120 });
-        // pump
-        this.noiseHit({ t: 0.42, dur: 0.06, vol: 0.18, type: 'bandpass', freq: 1800, q: 3 });
-        this.noiseHit({ t: 0.55, dur: 0.06, vol: 0.2, type: 'bandpass', freq: 1300, q: 3 });
-        break;
-      case 'plasma':
-        this.tone({ dur: 0.35, vol: 0.28, type: 'sawtooth', freq: 1400, freqEnd: 120 });
-        this.tone({ dur: 0.3, vol: 0.2, type: 'square', freq: 700, freqEnd: 90 });
-        this.noiseHit({ dur: 0.2, vol: 0.15, type: 'highpass', freq: 3000 });
-        break;
-      default:
-        break;
+    const gain = (0.94 + Math.random() * 0.12) / (1 + distance * 0.11);
+    if (kind === 'plasma') {
+      this.tone({ dur: 0.32, vol: 0.26 * gain, type: 'sawtooth', freq: 1440, freqEnd: 120 });
+      this.noiseHit({ dur: 0.16, vol: 0.14 * gain, type: 'highpass', freq: 2800, pan });
+      return;
+    }
+    const [duration, crack, body, low, snap, punch, tail] = GUN_REPORTS[kind] ?? GUN_REPORTS.pistol;
+    const air = 1 / (1 + distance * 0.016);
+    this.noiseHit({ dur: 0.035 + duration * 0.14, vol: snap * gain, freq: crack * air, freqEnd: body * air, pan });
+    this.noiseHit({ t: 0.007, dur: duration, vol: punch * gain * 0.65, freq: body * 1.6, freqEnd: 130, pan });
+    this.tone({ dur: duration * 0.74, vol: punch * gain, freq: low, freqEnd: low * 0.38, pan });
+    this.noiseHit({ t: covered ? 0.036 : 0.071, dur: tail, vol: gain * (covered ? 0.12 : 0.072),
+      freq: covered ? 1450 : 840, freqEnd: 145, pan: pan * 0.76 });
+    if (distance < 3) {
+      const pump = kind === 'shotgun' || kind === 'breach';
+      this.noiseHit({ t: pump ? 0.43 : 0.043, dur: pump ? 0.10 : 0.027, vol: pump ? 0.16 : 0.054,
+        type: 'bandpass', freq: pump ? 1700 : 2550, q: 2.2, pan });
     }
   }
 
@@ -641,15 +612,26 @@ export class AudioEngine {
     this.tone({ dur: 1.1, vol: 0.035, type: 'triangle', freq: base, freqEnd: base * 1.55, attack: 0.35, bus: this.ambBus, pan });
     this.tone({ t: 0.9, dur: 1.7, vol: 0.04, type: 'triangle', freq: base * 1.5, freqEnd: base * 0.8, attack: 0.2, bus: this.ambBus, pan });
   }
-  // Called every frame: drone intensity + heartbeat when health is low.
-  setDanger(level, lowHealth) {
+  finalSurge() {
+    [0, 0.3, 0.6].forEach((t) => this.drum(t, 0.52));
+    this.horn(0.65, 92.5, 1.1, 0.063);
+    this.noiseHit({ t: 0.6, dur: 0.8, vol: 0.1, freq: 420, freqEnd: 115, bus: this.musicBus });
+  }
+
+  setDanger(level, health) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
-    this.droneGain.gain.setTargetAtTime(level * 0.06, t, 0.8);
-    if (lowHealth && t >= this.nextBeat) {
-      this.nextBeat = t + 0.85;
-      this.tone({ dur: 0.12, vol: 0.5, freq: 60, freqEnd: 40, bus: this.musicBus });
-      this.tone({ t: 0.18, dur: 0.12, vol: 0.35, freq: 55, freqEnd: 38, bus: this.musicBus });
+    this.droneGain.gain.setTargetAtTime(level * 0.12, t, 0.6);
+    if (this.ctx.state !== 'running') return;
+    if (health > 0 && health <= 0.38 && t >= this.nextBeat) {
+      const urgency = Math.min(1, (0.38 - health) / 0.28);
+      this.nextBeat = t + 0.88 - urgency * 0.37;
+      this.tone({ dur: 0.14, vol: 0.27 + urgency * 0.24, freq: 78, freqEnd: 43, bus: this.sfxBus });
+      this.tone({ t: 0.14, dur: 0.12, vol: 0.22 + urgency * 0.12, freq: 70, freqEnd: 40, bus: this.sfxBus });
+      if (health < 0.16) this.noiseHit({ dur: 0.22, vol: 0.095, freq: 460, freqEnd: 210, bus: this.sfxBus });
+    } else if (level >= 0.62 && health > 0.38 && t >= (this.nextPressure || 0)) {
+      this.nextPressure = t + 2.4 - level;
+      this.drum(0, 0.11 + level * 0.14);
     }
   }
 }

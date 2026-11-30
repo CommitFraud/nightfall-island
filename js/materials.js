@@ -10,6 +10,7 @@ export function createTerrainMaterial(tex, waterLevel) {
     tSand: { value: tex.sand.map }, tSandN: { value: tex.sand.normalMap },
     tRock: { value: tex.rock.map }, tRockN: { value: tex.rock.normalMap },
     tSnow: { value: tex.snow.map }, tSnowN: { value: tex.snow.normalMap },
+    tPaving: { value: tex.flagstones.map }, tPavingN: { value: tex.flagstones.normalMap },
     uWater: { value: waterLevel },
     uNormalStrength: { value: 1.0 }
   };
@@ -19,17 +20,22 @@ export function createTerrainMaterial(tex, waterLevel) {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
         attribute vec4 splat;
+        attribute float paving;
+        varying float vPaving;
         varying vec4 vSplat;
         varying vec3 vTPos;
         varying vec3 vTNrm;`)
       .replace('#include <fog_vertex>', `#include <fog_vertex>
         vSplat = splat;
+        vPaving = paving;
         vTPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
         vTNrm = normalize(mat3(modelMatrix) * objectNormal);`);
 
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform sampler2D tGrass, tGrassN, tSand, tSandN, tRock, tRockN, tSnow, tSnowN;
+        uniform sampler2D tPaving, tPavingN;
+        varying float vPaving;
         uniform float uWater;
         uniform float uNormalStrength;
         varying vec4 vSplat;
@@ -80,6 +86,15 @@ export function createTerrainMaterial(tex, waterLevel) {
         albedo *= mix(1.0, 0.62, wet);
         float tRough = 0.93 * w.x + 0.96 * w.y + 0.82 * w.z + 0.5 * w.w;
         tRough = mix(tRough, 0.35, wet);
+        if (vPaving > 0.01) {
+          vec2 tile = pxz * 0.33;
+          vec4 stone = texture2D(tPaving, tile);
+          float path = smoothstep(0.04, 0.96, vPaving + (stone.a - 0.44) * 0.17);
+          vec2 nP = texture2D(tPavingN, tile).xy * 2.0 - 1.0;
+          albedo = mix(albedo, stone.rgb * 0.88, path);
+          tRough = mix(tRough, mix(0.69, 0.5, stone.a), path);
+          tDetailN = normalize(mix(tDetailN, tWN + vec3(nP.x, 0.0, nP.y) * uNormalStrength * 0.56, path));
+        }
 
         diffuseColor.rgb *= albedo;
       `)
@@ -88,7 +103,7 @@ export function createTerrainMaterial(tex, waterLevel) {
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         normal = normalize((viewMatrix * vec4(tDetailN, 0.0)).xyz);`);
   };
-  mat.customProgramCacheKey = () => 'terrain-splat-v1';
+  mat.customProgramCacheKey = () => 'terrain-splat-paving';
   return mat;
 }
 
@@ -365,6 +380,8 @@ export function createGrassMaterial(shared) {
         float fade = 1.0 - smoothstep(uGrassDist * 0.6, uGrassDist, dist);
         float s = fade * inside * smoothstep(0.05, 0.6, field.g) * (0.55 + 0.45 * field.g);
         vec3 transformed = mat3(instanceMatrix) * position * s;
+        float tuft = 0.5 + 0.5 * sin(wp.x * 1.16 + cos(wp.y * 0.94) * 1.9);
+        transformed.y *= 0.76 + tuft * 0.42;
         float k = position.y * position.y * 2.2;
         float phase = wp.x * 0.31 + wp.y * 0.23;
         float gust = 0.55 + 0.45 * sin(uTime * 0.45 + wp.x * 0.045 + wp.y * 0.03);
@@ -373,7 +390,8 @@ export function createGrassMaterial(shared) {
         transformed.z += (sway * 0.45 + 0.18 * uWind * gust) * k * 0.3;
         transformed += vec3(wp.x, field.r - 0.02, wp.y);
         #ifdef USE_COLOR
-          vColor.rgb *= mix(vec3(1.0), vec3(1.5, 1.12, 0.62), field.b);
+          vec3 grassTone = mix(vec3(0.67, 0.86, 0.70), vec3(1.14, 1.1, 0.81), tuft);
+          vColor.rgb *= mix(grassTone, vec3(1.42, 1.16, 0.63), field.b);
         #endif
       `)
       .replace('#include <project_vertex>', `
@@ -392,6 +410,6 @@ export function createGrassMaterial(shared) {
       '#include <normal_fragment_begin>\nnormal = normalize(vNormal);'
     );
   };
-  mat.customProgramCacheKey = () => 'grass-field-v1';
+  mat.customProgramCacheKey = () => 'grass-field-tufts';
   return mat;
 }

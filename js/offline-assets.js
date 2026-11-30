@@ -1,6 +1,6 @@
 self.nightfallRelease = {
-  "version": "1.6.3",
-  "revision": "824495d33b9c739b",
+  "version": "1.11.4",
+  "revision": "65879a91d4dc18fb",
   "assets": [
     "./",
     "manifest.webmanifest",
@@ -10,6 +10,7 @@ self.nightfallRelease = {
     "css/style.css",
     "js/audio.js",
     "js/base.js",
+    "js/buildings.js",
     "js/control_menu.js",
     "js/controller_support.js",
     "js/controller_test.js",
@@ -21,9 +22,11 @@ self.nightfallRelease = {
     "js/hud.js",
     "js/install.js",
     "js/joincode.js",
+    "js/keybinds.js",
     "js/launch.js",
     "js/layout.js",
     "js/lobby.js",
+    "js/local_split.js",
     "js/main.js",
     "js/materials.js",
     "js/models.js",
