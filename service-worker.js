@@ -2,7 +2,7 @@ importScripts('./js/offline-assets.js');
 
 const root = new URL(self.registration.scope);
 const prefix = `nightfall-app-${root.pathname}-`;
-const cacheName = prefix + self.nightfallRelease.version;
+const cacheName = `${prefix}${self.nightfallRelease.version}-${self.nightfallRelease.revision}`;
 const assets = self.nightfallRelease.assets.map((path) => new URL(path, root).href);
 const assetUrls = new Set(assets);
 

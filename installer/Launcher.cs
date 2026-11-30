@@ -8,7 +8,13 @@ using System.Windows.Forms;
 internal sealed class Launcher : Form
 {
     private readonly string folder = AppDomain.CurrentDomain.BaseDirectory;
-    private readonly string state = Path.Combine(Path.GetTempPath(), "NightfallIsland-" + Environment.UserName);
+#if STORE
+    private const string Instance = "NightfallIslandStore";
+    private readonly string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Instance);
+#else
+    private const string Instance = "NightfallIsland";
+#endif
+    private readonly string state = Path.Combine(Path.GetTempPath(), Instance + "-" + Environment.UserName);
     private readonly Label status;
     private readonly Button play;
     private readonly ProgressBar progress;
@@ -21,7 +27,7 @@ internal sealed class Launcher : Form
     private static void Main()
     {
         bool first;
-        using (Mutex mutex = new Mutex(true, @"Local\NightfallIslandLauncher", out first))
+        using (Mutex mutex = new Mutex(true, @"Local\" + Instance + "Launcher", out first))
         {
             if (!first)
             {
@@ -45,7 +51,12 @@ internal sealed class Launcher : Form
         ForeColor = Color.White;
         Controls.Add(new Label { Text = Text, Font = new Font("Segoe UI", 22, FontStyle.Bold),
             Location = new Point(24, 16), AutoSize = true });
-        status = new Label { Text = "Checking for updates and starting the local server…",
+        status = new Label {
+#if STORE
+            Text = "Starting the local server…",
+#else
+            Text = "Checking for updates and starting the local server…",
+#endif
             Font = new Font("Segoe UI", 10), Location = new Point(26, 72), Size = new Size(394, 50) };
         progress = new ProgressBar { Location = new Point(26, 128), Size = new Size(398, 8),
             Style = ProgressBarStyle.Marquee };
@@ -69,9 +80,15 @@ internal sealed class Launcher : Form
             Directory.CreateDirectory(state);
             File.Delete(Path.Combine(state, "ready"));
             File.Delete(Path.Combine(state, "stop"));
-            server = Process.Start(new ProcessStartInfo(Path.Combine(folder, "python", "python.exe"),
-                "server.py --no-browser --launcher-dir \"" + state + "\"") {
-                WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true });
+            string arguments = "server.py --no-browser --launcher-dir \"" + state + "\"";
+            var start = new ProcessStartInfo(Path.Combine(folder, "python", "python.exe"), arguments) {
+                WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true };
+#if STORE
+            Directory.CreateDirectory(data);
+            start.Arguments += " --store-managed --worlds-dir \"" + Path.Combine(data, "worlds") + "\"";
+            start.EnvironmentVariables["PYTHONDONTWRITEBYTECODE"] = "1";
+#endif
+            server = Process.Start(start);
             timer.Start();
         }
         catch (Exception error)
@@ -122,7 +139,13 @@ internal sealed class Launcher : Form
                 if (!File.Exists(browser)) continue;
                 try
                 {
-                    string profile = Path.Combine(folder, "AppWindow");
+                    string profile = Path.Combine(
+#if STORE
+                        data,
+#else
+                        folder,
+#endif
+                        "AppWindow");
                     Process.Start(new ProcessStartInfo(browser, "--no-first-run --user-data-dir=\"" + profile +
                         "\" --app=\"" + address + "\"") { UseShellExecute = false });
                     Hide();

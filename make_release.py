@@ -23,7 +23,12 @@ def main():
     paths = sorted(p.relative_to(ROOT).as_posix() for pattern in ("js/*.js", "css/*.css")
                    for p in ROOT.glob(pattern) if p.name != "offline-assets.js")
     assets = ["./", "manifest.webmanifest", "icon-192.png", "icon-512.png", *paths]
-    source = f"self.nightfallRelease = {json.dumps({'version': version, 'assets': assets}, indent=2)};\n"
+    fingerprint = hashlib.sha256()
+    for name in ["service-worker.js", *assets]:
+        fingerprint.update(name.encode("utf-8"))
+        fingerprint.update(hashlib.sha256((ROOT / ("index.html" if name == "./" else name)).read_bytes()).digest())
+    web_release = {"version": version, "revision": fingerprint.hexdigest()[:16], "assets": assets}
+    source = f"self.nightfallRelease = {json.dumps(web_release, indent=2)};\n"
     (ROOT / "js/offline-assets.js").write_text(source, encoding="utf-8")
     release = ROOT / "release"
     release.mkdir(exist_ok=True)

@@ -8,11 +8,6 @@
   <script>
     if (location.hostname.endsWith('.github.io')) {
       document.documentElement.classList.add('download-page');
-      if (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
-          (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
-        document.documentElement.classList.add('mobile-download');
-      }
-      if (/Android/i.test(navigator.userAgent)) document.documentElement.classList.add('android-download');
     } else if (!['localhost', '127.0.0.1'].includes(location.hostname)) {
       document.write('<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-192.png">');
     }
@@ -45,12 +40,7 @@
     }
     #downloadPage a:hover { background: #f4c95e; }
     #downloadPage a:focus-visible { outline: 2px solid #fff; outline-offset: 4px; }
-    #downloadPage a + a { margin-top: 10px; background: #27322c; color: #eef1ea; }
     #downloadPage p { margin: 16px 0 0; color: #c3c9c5; }
-    .mobile-download #downloadPage .windows-download { display: none; }
-    #downloadPage .mobile-note { display: none; }
-    .mobile-download #downloadPage .mobile-note { display: block; }
-    #androidDownload[hidden], #downloadPage .mobile-note[hidden] { display: none; }
   </style>
   <link rel="stylesheet" href="css/style.css">
   <script type="importmap">
@@ -64,18 +54,21 @@
 <body>
   <main id="downloadPage">
     <h1>Nightfall Island</h1>
-    <p class="windows-download">The Windows download is paused while we review an antivirus detection.</p>
-    <a id="androidDownload" href="NightfallIsland.apk" download hidden>Download for Android</a>
-    <p class="mobile-note" id="mobileDownloadNote">A mobile installer is unavailable.</p>
+    <a id="playOnlineLink" hidden>Play Nightfall Island</a>
+    <p id="onlineSiteStatus">The online game site is being set up.</p>
   </main>
   <script>
-    if (document.documentElement.classList.contains('android-download')) {
-      const androidDownload = document.getElementById('androidDownload');
-      fetch(androidDownload.href, { method: 'HEAD', cache: 'no-cache' }).then((response) => {
+    if (document.documentElement.classList.contains('download-page')) {
+      fetch('online-site.json', { cache: 'no-cache' }).then(async (response) => {
         if (!response.ok) return;
-        androidDownload.hidden = false;
-        document.getElementById('mobileDownloadNote').textContent =
-          'Open the downloaded APK to install. Then launch Nightfall Island from your apps.';
+        const config = await response.json();
+        if (!config.url) return;
+        const site = new URL(config.url);
+        if (site.protocol !== 'https:' || site.username || site.password || site.origin === location.origin) return;
+        const play = document.getElementById('playOnlineLink');
+        play.href = site.href;
+        play.hidden = false;
+        document.getElementById('onlineSiteStatus').textContent = 'Play in your browser or choose Install game on the game site.';
       }).catch(() => {});
     }
   </script>

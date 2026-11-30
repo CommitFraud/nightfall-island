@@ -73,17 +73,18 @@ export class Lobby {
     $('multiMsg').textContent = '';
     let info = null;
     try {
-      const r = await fetch('api/launcher', { cache: 'no-store' });
+      const r = await fetch('api/launcher', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
       if (r.ok) info = await r.json();
     } catch { /* plain file server: joining still works */ }
     this.canHost = !!info?.launcher;
-    this.online = !!info?.online;
+    this.online = info?.online ?? location.protocol === 'https:';
     $('codeInput').placeholder = this.online ? '7-character room code' : 'XXXXX-XXXXX-XXXXX';
     $('btnHost').disabled = !this.canHost;
     $('hostHelp').textContent = this.canHost
       ? (this.online ? 'Create a room and share its link. Friends can join from anywhere.'
         : 'Share the invite link with friends on your network. Keep the game window open while they play.')
-      : 'Hosting needs Python. Install it from python.org (tick “Add to PATH”), then run start.bat again.';
+      : (this.online ? 'The online server is unavailable. Reconnect and open Multiplayer again.'
+        : 'Hosting needs Python. Install it from python.org (tick “Add to PATH”), then run start.bat again.');
     const list = $('hostWorld');
     list.textContent = '';
     for (const name of info?.worlds || []) list.add(new Option(name, name));
@@ -152,6 +153,10 @@ export class Lobby {
     const name = this.name();
     if (!name) return;
     if (this.online) {
+      if (!navigator.onLine) {
+        $('multiMsg').textContent = 'Reconnect to the internet to join a room.';
+        return;
+      }
       const code = onlineCode($('codeInput').value);
       if (!code) {
         $('multiMsg').textContent = 'Enter the 7-character room code.';

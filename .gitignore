@@ -1,5 +1,6 @@
 /release/python-*-embed-amd64.zip
 /release/*.msi
+/release/*.msix
 /backup/
 /worlds/
 __pycache__/

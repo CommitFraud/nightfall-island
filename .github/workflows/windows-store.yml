@@ -1,0 +1,42 @@
+name: Build Microsoft Store package
+on:
+  workflow_dispatch:
+    inputs:
+      identity:
+        description: Package identity name from Partner Center
+        required: true
+        type: string
+      publisher:
+        description: Package publisher from Partner Center
+        required: true
+        type: string
+      publisher_display_name:
+        description: Publisher display name from Partner Center
+        required: true
+        type: string
+
+jobs:
+  package:
+    runs-on: windows-2022
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Build the Store package
+        env:
+          IDENTITY: ${{ inputs.identity }}
+          PUBLISHER: ${{ inputs.publisher }}
+          DISPLAY_NAME: ${{ inputs.publisher_display_name }}
+        run: |
+          python make_release.py (Get-Content VERSION -Raw).Trim() 'Microsoft Store build'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python make_store_package.py --identity $env:IDENTITY --publisher $env:PUBLISHER --publisher-display-name $env:DISPLAY_NAME
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nightfall-Island-Store
+          path: release/NightfallIsland.msix
+          if-no-files-found: error

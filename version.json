@@ -1,6 +1,6 @@
 {
-  "version": "1.4.0",
+  "version": "1.5.0",
   "url": "NightfallIsland.zip",
-  "sha256": "7e3bf523d538751741bbc1502c4e6bc5c4f5327b1989368a60ab47cf65b806f7",
-  "notes": "Add Android app source and local server startup with the GitHub update feed."
+  "sha256": "3b3da3d15e611a72b997a7b89a32bef6e1ee1d77dc801534a49a777ba3700667",
+  "notes": "One installable browser game for PC and mobile with automatic hosted rooms."
 }

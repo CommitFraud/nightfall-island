@@ -821,6 +821,8 @@ def main():
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--launcher-dir", help=argparse.SUPPRESS)
     parser.add_argument("--skip-startup-update", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--store-managed", action="store_true", dest="startup_updates_only",
+                        help=argparse.SUPPRESS)
     parser.add_argument("--online", action="store_true", help="shared server for browser-hosted rooms")
     parser.add_argument("--public-url", default=os.environ.get("NIGHTFALL_PUBLIC_URL") or
                         os.environ.get("RENDER_EXTERNAL_URL"), help="external origin for online room links")
@@ -841,7 +843,7 @@ def main():
         command = [sys.executable, os.path.abspath(__file__), *sys.argv[1:], *extra]
         return subprocess.call(command)
 
-    if not args.skip_startup_update:
+    if not args.skip_startup_update and not args.startup_updates_only:
         installed = updater.apply_on_start(ROOT)
         if installed:
             print(f"  Updated to {installed}. Opening Nightfall Island...", flush=True)

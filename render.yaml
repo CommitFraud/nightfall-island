@@ -3,6 +3,6 @@ services:
     name: nightfall-island
     runtime: python
     plan: free
-    buildCommand: python -m py_compile server.py updater.py
+    buildCommand: python make_release.py "$(cat VERSION)" "Hosted browser release"
     startCommand: python -u server.py --online
     healthCheckPath: /api/launcher

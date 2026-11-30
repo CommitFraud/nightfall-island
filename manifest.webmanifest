@@ -3,7 +3,7 @@
   "name": "Nightfall Island",
   "short_name": "Nightfall",
   "description": "Survive waves of zombies alone or with friends.",
-  "start_url": "./?play=1",
+  "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "background_color": "#101412",

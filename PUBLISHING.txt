@@ -1,5 +1,10 @@
 PUBLISHING UPDATES (for you, the game's maker - players don't need this)
 
+MAIN RELEASE
+  The game website is the main PC and mobile release. Players can play
+  directly, or choose Install game in a supported browser. No Windows
+  installer, Android APK, or Store submission is needed for this release.
+
 ANDROID
   Push the Android project and workflow to main. GitHub Actions builds
   and verifies an APK automatically. Open Actions > Build Android app
@@ -26,7 +31,9 @@ INTERNET MULTIPLAYER
   2. In Render, create a Blueprint from the repository. The included
      render.yaml sets up one free Python web service with HTTPS and
      WebSocket support.
-  3. Share the Render HTTPS URL with players. They can select Install game
+  3. Put the HTTPS service URL into online-site.json on the GitHub Pages
+     branch, so the existing homepage links to the hosted game. Share the
+     Render HTTPS URL with players. They can select Install game
      to add the game to their phone or PC, or play directly in the browser.
      Open Multiplayer and choose Host game. Share the room link or the
      seven-character code.
@@ -39,11 +46,32 @@ INTERNET MULTIPLAYER
   are lost if the service restarts. Render's free service can take about
   a minute to wake after idling and is subject to usage limits.
 
+  Render starts the server automatically. Creating a game starts a room
+  on that server. Deploy future site updates from main. The browser
+  prepares the new game files in the background between sessions.
+
   Other HTTPS hosts can run "python -u server.py --online". Set
   NIGHTFALL_PUBLIC_URL to the service's HTTPS origin and use PORT for the
   listener. Run one instance to keep each room's players together.
 
 DESKTOP UPDATES
+
+MICROSOFT STORE
+  Reserve Nightfall Island in Microsoft Partner Center and open Product
+  identity. Copy Package/Identity/Name, Package/Identity/Publisher, and
+  PublisherDisplayName. In GitHub Actions, run Build Microsoft Store package
+  and enter those values. Upload the resulting NightfallIsland.msix to the
+  app's Partner Center submission. Do not publish this unsigned MSIX as a
+  direct download.
+
+  The package requests runFullTrust to start the bundled Python game server
+  and open the game in a dedicated local window. Explain this in the
+  submission. The server's menu listens on loopback. A player who chooses to
+  host a LAN world opens that world's separate port to the local network.
+  The Store edition keeps saves and its app-window profile in per-user data.
+  Microsoft signs the MSIX after certification, and Store installs receive
+  Store updates. Build future Store releases with a higher game version.
+  Add the public Store link to the website after the listing goes live.
 
 WINDOWS INSTALLER
   The retired NightfallIslandSetup.exe remains excluded from GitHub Pages.
