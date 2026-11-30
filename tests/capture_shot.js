@@ -69,11 +69,67 @@
     };
 
     api.step(0.2, false);
-    await info(`${W}x${H} tod=${w.timeOfDay.toFixed(3)} fog=${w.fogStrength} ssao=${api.settings.get('ssao')}`);
+    // --dark: zero the torch light pool every frame, to judge glows and bloom
+    // against moonlight only.
+    if (q.get('shotDark')) {
+      const b = api.director.base;
+      const orig = b.updateTorches.bind(b);
+      b.updateTorches = (dt, night, p) => {
+        orig(dt, night, p);
+        for (const L of b.lights) L.intensity = 0;
+      };
+    }
+    // --zombie N: pose a line of zombies in front of the camera so eye glow
+    // and bloom can be judged at close, mid and long range.
+    if (q.get('shotZombie')) {
+      const dir = new api.THREE.Vector3();
+      api.camera.getWorldDirection(dir);
+      const n = Number(q.get('shotZombie'));
+      for (let i = 0; i < n; i++) {
+        const d = 3 + i * 6;
+        const z = api.zombies.spawn(api.player.pos.x + dir.x * d, api.player.pos.z + dir.z * d,
+          { health: 120, speed: 0, type: i === n - 1 ? 'brute' : 'walker', damage: 0 });
+        z.t = 1.4;
+      }
+      api.step(0.5, false);
+    }
+    await info(`${W}x${H} tod=${w.timeOfDay.toFixed(3)} fog=${w.fogStrength} ssao=${api.settings.get('ssao')} zombies=${api.zombies.list.length}`);
 
     if (!q.get('shotCompare')) {
       await api.step(1 / 30, true);
       await save('shot', snap());
+      if (q.get('shotGlowAblate')) {
+        // Measure the eye glow instead of squinting at it: render with the glow
+        // sprites, then with them hidden, and report what they contributed.
+        const A = snap();
+        api.zombies.list.forEach((z) => { z.glow.visible = false; });
+        await api.step(1 / 30, true);
+        const B = snap();
+        let lifted = 0, peak = 0, bx = 0, by = 0;
+        for (let y = 0; y < H; y++) {
+          for (let x = 0; x < W; x++) {
+            const k = (y * W + x) * 4;
+            const d = Math.max(A[k] - B[k], A[k + 1] - B[k + 1], A[k + 2] - B[k + 2]);
+            if (d > 6) lifted++;
+            if (d > peak) { peak = d; bx = x; by = y; }
+          }
+        }
+        await save('shot_noglow', B);
+        await info(`eye glow lifts ${lifted} pixels, peak +${peak} at ${bx},${by}`);
+        api.zombies.list.forEach((z) => { z.glow.visible = true; });
+        await api.step(1 / 30, true);
+        snap(); // leave the glowing frame on the surface for --crop
+      }
+      if (q.get('shotCrop')) {
+        const [x, y, w, h] = q.get('shotCrop').split(',').map(Number);
+        const z = Number(q.get('shotZoom') || 3);
+        const cc = document.createElement('canvas');
+        cc.width = w * z; cc.height = h * z;
+        const cx = cc.getContext('2d');
+        cx.imageSmoothingEnabled = false; // keep pixels readable when zooming in
+        cx.drawImage(surf, x, y, w, h, 0, 0, w * z, h * z);
+        await post('/__png', 'shot_zoom|' + cc.toDataURL('image/png'));
+      }
       await post('/__done', 'done');
       return;
     }

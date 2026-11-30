@@ -102,6 +102,11 @@ def main():
     parser.add_argument("--yaw", help="yaw in radians")
     parser.add_argument("--pitch", help="pitch in radians")
     parser.add_argument("--walk", action="store_true", help="walk forward instead of only teleporting")
+    parser.add_argument("--zombie", type=int, help="pose N zombies in front of the camera (3 m apart)")
+    parser.add_argument("--dark", action="store_true", help="zero the torch light pool: judge glow by moonlight alone")
+    parser.add_argument("--glow-ablate", action="store_true", help="hide the zombie eye glows and report what they lifted")
+    parser.add_argument("--crop", help="x,y,w,h of the frame to also save zoomed in")
+    parser.add_argument("--zoom", type=int, default=3, help="integer zoom for --crop")
     parser.add_argument("--compare", action="store_true", help="AO now vs AO with sprites in the depth buffer")
     parser.add_argument("--size", default="1200,800", help="browser window size (device pixels include chrome)")
     parser.add_argument("--browser", help="path to Brave/Chromium")
@@ -115,6 +120,15 @@ def main():
             query[key] = value
     if args.walk:
         query["shotWalk"] = "1"
+    if args.zombie:
+        query["shotZombie"] = str(args.zombie)
+    if args.dark:
+        query["shotDark"] = "1"
+    if getattr(args, "glow_ablate", False):
+        query["shotGlowAblate"] = "1"
+    if args.crop:
+        query["shotCrop"] = args.crop
+        query["shotZoom"] = str(args.zoom)
     if args.compare:
         query["shotCompare"] = "1"
 

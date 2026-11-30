@@ -2,6 +2,7 @@
 // hit volumes for weapon raycasts, and death / dismemberment.
 import * as THREE from 'three';
 import { torsoGeo, headGeo, thighGeo, shinGeo, upperArmGeo, forearmGeo, neckGeo, handGeo, shoeGeo, jawGeo, teethGeo, garment, hemAt, holes, makeTorn } from './zombiebody.js';
+import { glowSprite } from './sprites.js';
 import { WATER_LEVEL } from './world.js';
 import { zoneAt } from './layout.js';
 import { mulberry32 } from './noise.js';
@@ -71,8 +72,21 @@ export class ZombieManager {
     this.bootMat = new THREE.MeshPhysicalMaterial({ color: 0x241d17, roughness: 0.55, clearcoat: 0.25, clearcoatRoughness: 0.5 });
     this.mouthMat = new THREE.MeshStandardMaterial({ color: 0x1a0303, roughness: 0.5 });
     this.teethMat = new THREE.MeshPhysicalMaterial({ color: 0xb8a77c, roughness: 0.4, clearcoat: 0.4 });
-    this.eyeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 1.6, 0.3) });
-    this.bruteEyeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(7, 0.4, 0.2) });
+    // 5.0 green-blue made the bloom pass smear the sockets across the whole
+    // face. These sit just over the bloom threshold (0.92), so the eyes glow
+    // as two distinct points instead of a lantern-bright haze.
+    this.eyeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 0.55, 0.08) });
+    this.bruteEyeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.0, 0.3, 0.06) });
+    // Eye glow: the basic eye spheres sit deep inside the carved sockets, so
+    // at night the face is just shadow. These additive billboards carry real
+    // HDR values over the threshold the bloom pass keys on, which is what makes
+    // a zombie's stare read from across the compound and bloom around it.
+    // Green is kept low on purpose: a hot R/G mix tone-maps to a flat white
+    // patch and loses the "burning eyes" read.
+    const eyeGlow = glowSprite([0.9, 0.24, 0.05], 0.035);
+    this.eyeGlowMat = eyeGlow.material;
+    this.bruteEyeGlowMat = this.eyeGlowMat.clone();
+    this.bruteEyeGlowMat.color = new THREE.Color(1.5, 0.16, 0.04);
     this.stumpMat = new THREE.MeshPhysicalMaterial({ color: 0x5a0808, roughness: 0.3, clearcoat: 0.6 });
 
     // Sculpted part geometries, built once and shared by every zombie.
@@ -213,9 +227,22 @@ export class ZombieManager {
     jaw.add(mesh(G.teeth, this.teethMat, 0, -0.004, 0.032));
     head.add(mesh(G.teeth, this.teethMat, 0, 0.068, 0.034));
     const eyes = new THREE.Group();
-    eyes.add(mesh(G.eye, this.eyeMat, -0.031, 0.128, 0.078));
-    eyes.add(mesh(G.eye, this.eyeMat, 0.031, 0.128, 0.078));
+    // The socket carve pulls the skull surface in to about z 0.07, and the
+    // brow ridge sits in front of it, so eyes at ±0.031/0.078 were buried in
+    // the head and read as two dark hollows. Narrower, further out: the iris
+    // shows inside the socket instead of hiding behind the brow.
+    eyes.add(mesh(G.eye, this.eyeMat, -0.026, 0.128, 0.104));
+    eyes.add(mesh(G.eye, this.eyeMat, 0.026, 0.128, 0.104));
     head.add(eyes);
+    const glow = new THREE.Group();
+    for (const x of [-0.026, 0.026]) {
+      const s = new THREE.Sprite(this.eyeGlowMat);
+      s.position.set(x, 0.131, 0.118);
+      s.scale.setScalar(0.05);
+      s.raycast = () => {}; // glows are never a weapon hit target
+      glow.add(s);
+    }
+    head.add(glow);
     const stump = mesh(G.stump, this.stumpMat, 0, 0.085, 0);
     stump.visible = false;
     neck.add(stump);
@@ -232,7 +259,7 @@ export class ZombieManager {
     const s = 0.92 + rand() * 0.18;
     root.scale.setScalar(s);
     return {
-      root, body, hips, torso, neck, head, jaw, stump, eyes, scale: s,
+      root, body, hips, torso, neck, head, jaw, stump, eyes, glow, scale: s,
       dropSide, drop, lean: (rand() - 0.5) * 0.18 + dropSide * drop * 0.05,
       headTilt: (rand() - 0.5) * 0.5,
       // a dragging, injured leg (most walkers have one; runners barely)
@@ -251,6 +278,7 @@ export class ZombieManager {
       parts.scale = 1.4 + rand() * 0.1;
       parts.root.scale.setScalar(parts.scale);
       parts.eyes.children.forEach((e) => { e.material = this.bruteEyeMat; e.scale.setScalar(1.3); });
+      parts.glow.children.forEach((e) => { e.material = this.bruteEyeGlowMat; e.scale.setScalar(0.05); });
     }
     const ground = this.world.getHeight(x, z);
     parts.root.position.set(x, ground - 1.9, z);
@@ -593,6 +621,7 @@ export class ZombieManager {
     z.neck.rotation.x = lerp(z.neck.rotation.x, D.head, dt * 4);
     z.neck.rotation.z = lerp(z.neck.rotation.z, D.headZ, dt * 4);
     z.eyes.visible = false;
+    z.glow.visible = false;
     this.bleed(z, dt);
     let y = z.pos.y;
     if (z.t > 4) y -= (z.t - 4) * 0.45; // sink into the ground
