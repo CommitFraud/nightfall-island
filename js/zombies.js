@@ -75,6 +75,10 @@ export class ZombieManager {
     // 5.0 green-blue made the bloom pass smear the sockets across the whole
     // face. These sit just over the bloom threshold (0.92), so the eyes glow
     // as two distinct points instead of a lantern-bright haze.
+    // Face-detail LOD distances in metres (see update): kept as fields so a
+    // profiling run can turn them off and compare draw calls.
+    this.faceDetailDist = 16;
+    this.stareDist = 45;
     this.eyeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 0.55, 0.08) });
     this.bruteEyeMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.0, 0.3, 0.06) });
     // Eye glow: the basic eye spheres sit deep inside the carved sockets, so
@@ -220,12 +224,19 @@ export class ZombieManager {
     const headMesh = mesh(pick(G.head), skin, 0, 0.11, 0);
     headMesh.scale.setScalar(1.12);
     head.add(headMesh);
-    head.add(mesh(G.mouth, this.mouthMat, 0, 0.055, 0.045));
+    const mouth = mesh(G.mouth, this.mouthMat, 0, 0.055, 0.045);
+    head.add(mouth);
     const jaw = group(head, 0, 0.065, 0.0);
     jaw.rotation.x = 0.3 + rand() * 0.25; // hanging open
     jaw.add(mesh(G.jaw, skin, 0, 0, 0.03));
-    jaw.add(mesh(G.teeth, this.teethMat, 0, -0.004, 0.032));
-    head.add(mesh(G.teeth, this.teethMat, 0, 0.068, 0.034));
+    const teethLower = mesh(G.teeth, this.teethMat, 0, -0.004, 0.032);
+    jaw.add(teethLower);
+    const teethUpper = mesh(G.teeth, this.teethMat, 0, 0.068, 0.034);
+    head.add(teethUpper);
+    // Face interior: mouth cavity, both tooth rows, irises and their glows.
+    // These are a handful of pixels past ~16 m, but each one is a draw call in
+    // the colour pass, the AO pass and the shadow pass (see update()).
+    const faceParts = [mouth, teethLower, teethUpper];
     const eyes = new THREE.Group();
     // The socket carve pulls the skull surface in to about z 0.07, and the
     // brow ridge sits in front of it, so eyes at ±0.031/0.078 were buried in
@@ -259,7 +270,7 @@ export class ZombieManager {
     const s = 0.92 + rand() * 0.18;
     root.scale.setScalar(s);
     return {
-      root, body, hips, torso, neck, head, jaw, stump, eyes, glow, scale: s,
+      root, body, hips, torso, neck, head, jaw, stump, eyes, glow, faceParts, scale: s,
       dropSide, drop, lean: (rand() - 0.5) * 0.18 + dropSide * drop * 0.05,
       headTilt: (rand() - 0.5) * 0.5,
       // a dragging, injured leg (most walkers have one; runners barely)
@@ -320,6 +331,8 @@ export class ZombieManager {
       wounds: 0,
       bleed: [],
       crawler: false,
+      faceVisible: true,  // mouth/teeth LOD state (see update)
+      stareVisible: true, // iris + eye-glow LOD state
       crawlK: 0,
       twist: 0,
       headSnap: 0,
@@ -620,8 +633,17 @@ export class ZombieManager {
     z.torso.rotation.x = lerp(z.torso.rotation.x, 0, dt * 3);
     z.neck.rotation.x = lerp(z.neck.rotation.x, D.head, dt * 4);
     z.neck.rotation.z = lerp(z.neck.rotation.z, D.headZ, dt * 4);
-    z.eyes.visible = false;
-    z.glow.visible = false;
+    // A corpse's open mouth, teeth and glowing stare are not worth drawing
+    // either; each flip happens once, not every frame.
+    if (z.stareVisible !== false) {
+      z.stareVisible = false;
+      z.eyes.visible = false;
+      z.glow.visible = false;
+    }
+    if (z.faceVisible !== false) {
+      z.faceVisible = false;
+      for (const o of z.faceParts) o.visible = false;
+    }
     this.bleed(z, dt);
     let y = z.pos.y;
     if (z.t > 4) y -= (z.t - 4) * 0.45; // sink into the ground
@@ -680,6 +702,23 @@ export class ZombieManager {
       const dz = player.pos.z - z.pos.z;
       const dist = Math.hypot(dx, dz);
       const sameFloor = Math.abs(player.pos.y - z.pos.y) < 1.15;
+
+      // Face-detail LOD: the mouth cavity and both tooth rows are a handful of
+      // pixels past 16 m, but each is a draw call in the colour pass and the
+      // SSAO normal pass. The irises and their glows are kept much longer (45
+      // m) on purpose - the glowing stare is meant to read across the compound.
+      // Only touched when a state actually flips.
+      const detail = dist < this.faceDetailDist;
+      if (z.faceVisible !== detail) {
+        z.faceVisible = detail;
+        for (const o of z.faceParts) o.visible = detail;
+      }
+      const stare = dist < this.stareDist;
+      if (z.stareVisible !== stare) {
+        z.stareVisible = stare;
+        z.eyes.visible = stare;
+        z.glow.visible = stare;
+      }
 
       if (z.state === 'dead') {
         this.updateDeath(z, dt, i);

@@ -110,6 +110,7 @@ def main():
                         help="apply any game setting for the shot (e.g. --set shadows=0 --set ssao=false)")
     parser.add_argument("--stats", type=int, default=0, metavar="FRAMES",
                         help="no screenshot: report draw calls, triangles, programs and frame CPU time")
+    parser.add_argument("--zlod", choices=["off"], help="disable the zombie face LOD, to measure what it saves")
     parser.add_argument("--bench", type=int, default=0, metavar="ROUNDS",
                         help="no screenshot: time the effects pool under a barrage of bursts and tracers")
     parser.add_argument("--rain-ablate", action="store_true", help="hide the rain curtain and report what it covered")
@@ -139,6 +140,8 @@ def main():
         query["shotSquall"] = "1"
     if args.stats:
         query["shotStats"] = str(args.stats)
+    if args.zlod:
+        query["shotZlod"] = args.zlod
     if args.bench:
         query["shotBench"] = str(args.bench)
     if args.set:

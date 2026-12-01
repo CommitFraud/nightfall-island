@@ -143,11 +143,20 @@
       const cSorted = calls.slice().sort((a, b) => a - b);
       const tSorted = tris.slice().sort((a, b) => a - b);
       const stats = r.info;
-      await post('/__info', `draw calls ${stats.render.calls} (min ${cSorted[0]}, max ${cSorted[cSorted.length - 1]})`
-        + ` | triangles ${(stats.render.triangles / 1e3).toFixed(0)}k (min ${(tSorted[0] / 1e3).toFixed(0)}k, max ${(tSorted[tSorted.length - 1] / 1e3).toFixed(0)}k)`
+      const meanCalls = calls.reduce((a, b) => a + b, 0) / calls.length;
+      const meanTris = tris.reduce((a, b) => a + b, 0) / tris.length;
+      await post('/__info', `draw calls ${meanCalls.toFixed(0)} (min ${cSorted[0]}, max ${cSorted[cSorted.length - 1]})`
+        + ` | triangles ${(meanTris / 1e3).toFixed(0)}k (min ${(tSorted[0] / 1e3).toFixed(0)}k, max ${(tSorted[tSorted.length - 1] / 1e3).toFixed(0)}k)`
         + ` | programs ${stats.programs.length} | geometries ${stats.memory.geometries} | textures ${stats.memory.textures}`
         + ` | frame cpu avg ${avg.toFixed(1)} ms, p95 ${sorted[Math.floor(sorted.length * 0.95)].toFixed(1)} ms`
         + ` | zombies ${api.zombies.list.length}, rain ${w.rain.toFixed(2)}`);
+      {
+        const cam = api.camera.position;
+        await post('/__info', `zombie faces: ` + api.zombies.list.map((z) => {
+          const d = Math.hypot(z.pos.x - cam.x, z.pos.z - cam.z);
+          return `${d.toFixed(0)}m${z.faceVisible ? '+face' : '-'}`;
+        }).join(' '));
+      }
       await post('/__info', `shadow: cast=${api.world.sun.castShadow} autoUpdate=${api.world.sun.shadow.autoUpdate}`
         + ` movingCasters=${w.movingCasters} frames=${w.shadowFrames} sunIntensity=${api.world.sun.intensity.toFixed(2)}`
         + ` shadowMapRenders=${shadowRenders} of ${frames} frames`
@@ -157,6 +166,12 @@
       return;
     }
 
+    // --zlod off: disable the zombie face LOD (huge thresholds) so the saving
+    // it buys can be measured as a draw-call difference, not assumed.
+    if (q.get('shotZlod') === 'off') {
+      api.zombies.faceDetailDist = 9999;
+      api.zombies.stareDist = 9999;
+    }
     // --bench N: hammer the effects pool (blood, sparks, plasma, tracers, flash
     // spheres) and time it, so allocation and shader-program churn shows up as
     // a number instead of an invisible hitch.
