@@ -1,6 +1,6 @@
 self.nightfallRelease = {
-  "version": "1.11.9",
-  "revision": "0e73ddb08ca20d14",
+  "version": "1.11.10",
+  "revision": "4f1ae165d27b1296",
   "assets": [
     "./",
     "manifest.webmanifest",

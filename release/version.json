@@ -1,6 +1,6 @@
 {
-  "version": "1.11.9",
+  "version": "1.11.10",
   "url": "NightfallIsland.zip",
-  "sha256": "9557b89f1373f0e743262f35d3df7bdc5066d5c9f8779c1624cb74b4e19cafaa",
-  "notes": "Added derived roughness, cavity-AO and metalness maps to the procedural textures: timber, stone, iron hardware, skin and garments, plus parallaxed flagstone joints in the terrain shader"
+  "sha256": "3ce8edd7af9610bd3b34c27d2c184bf7188510a420f23043f728d3d934032bad",
+  "notes": "Worn metal on held weapons now carries a metalness map, so scratches read as bare steel"
 }
