@@ -117,6 +117,8 @@ def main():
     parser.add_argument("--wet-ablate", action="store_true", help="render one frame bone dry to measure the wet sheen")
     parser.add_argument("--wet-probe", action="store_true",
                         help="render one box dry and soaked, from above and below, and print face luminance")
+    parser.add_argument("--torch-probe", action="store_true",
+                       help="report how far each torch's point light lifts the environment")
     parser.add_argument("--crop", help="x,y,w,h of the frame to also save zoomed in")
     parser.add_argument("--zoom", type=int, default=3, help="integer zoom for --crop")
     parser.add_argument("--compare", action="store_true", help="AO now vs AO with sprites in the depth buffer")
@@ -154,6 +156,8 @@ def main():
         query["shotRainAblate"] = "1"
     if getattr(args, "wet_ablate", False):
         query["shotWetAblate"] = "1"
+    if getattr(args, "torch_probe", False):
+        query["shotTorchProbe"] = "1"
     if args.crop:
         query["shotCrop"] = args.crop
         query["shotZoom"] = str(args.zoom)

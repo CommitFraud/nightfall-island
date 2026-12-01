@@ -230,6 +230,17 @@
         check(w.rain < 0.02 && !w.rainFx.points.visible, 'Rain stops once the squall ends');
         check(w.wet < soaked && w.wet > 0.2,
           `Wet ground lingers after the rain (from ${soaked.toFixed(2)} to ${w.wet.toFixed(2)})`);
+        // Rain audio can only be proven in a real browser: its noise loop has
+        // to be long enough that the hiss cannot come back on a beat (the
+        // shared 2 s wind buffer did exactly that), and the graph - filters,
+        // buffer source and gain - has to survive the rain calls the game
+        // makes every frame.
+        {
+          const a = api.audio;
+          check(a.ctx && a.rainGain && a.rainCut && a.rainTop, 'The rain audio graph built');
+          check(a.rainNoise.duration > 8 && a.rainNoise !== a.noise,
+            `Rain loops its own long noise bed (shared ${a.noise.duration.toFixed(1)} s, rain ${a.rainNoise.duration.toFixed(1)} s)`);
+        }
         w.squalls = savedSqualls;
         w.weather = savedWeather;
         api.world.clock = savedClock;

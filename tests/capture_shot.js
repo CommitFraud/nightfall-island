@@ -400,6 +400,74 @@
         await api.step(1 / 30, true);
         snap(); // wet frame back on the surface for --crop
       }
+      // --torch-probe: measure what a torch's point light actually lifts off
+      // the environment instead of eyeballing a dark screen. Walks in on the
+      // camp torch nearest the spawn at 3/6/10/16 m, flame sprites hidden in
+      // both frames so the delta is the light pool alone, not its bloom.
+      if (q.get('shotTorchProbe')) {
+        const b = api.director.base;
+        let hideFlames = false, zeroMine = -1;
+        const orig = b.updateTorches.bind(b);
+        b.updateTorches = (dt, night, p) => {
+          orig(dt, night, p);
+          // The flame sprites and their bloom stay out of both frames, so the
+          // difference is the light pool on the environment. The zeroing has
+          // to happen after the ramp, or updateTorches overwrites it.
+          if (hideFlames) for (const t of b.torches) { t.flame.visible = t.halo.visible = false; }
+          if (zeroMine >= 0) b.lights[zeroMine].intensity = 0;
+        };
+        // Mean of the lower centre band: where a torch pool lands on the
+        // ground and the palisade in front of the camera.
+        const lum = (data) => {
+          let sum = 0, n = 0;
+          for (let y = Math.floor(H * 0.35); y < H; y += 2) {
+            for (let x = Math.floor(W * 0.2); x < Math.floor(W * 0.8); x += 2) {
+              const k = (y * W + x) * 4;
+              sum += 0.299 * data[k] + 0.587 * data[k + 1] + 0.114 * data[k + 2];
+              n++;
+            }
+          }
+          return sum / n;
+        };
+        const sp = api.player.pos;
+        let tr = b.torches[0], best = Infinity;
+        for (const t of b.torches) {
+          const d = Math.hypot(t.x - sp.x, t.z - sp.z);
+          if (d < best) { best = d; tr = t; }
+        }
+        const torchIndex = b.torches.indexOf(tr);
+        const len = Math.hypot(tr.x - sp.x, tr.z - sp.z) || 1;
+        const nx = (sp.x - tr.x) / len, nz = (sp.z - tr.z) / len; // away from the wall
+        hideFlames = true;
+        const rows = [];
+        for (const d of [3, 6, 10, 16]) {
+          const cx = tr.x + nx * d, cz = tr.z + nz * d;
+          const gy = api.world.getHeight(cx, cz);
+          api.player.pos.set(cx, gy, cz);
+          api.player.eyeFloor = gy;
+          api.player.setRotation(Math.atan2(cx - tr.x, cz - tr.z),
+            Math.atan2(tr.y - gy - 1.6, d));
+          // 3 s of settling: the pool parks on the nearest torches, fades the
+          // ones it leaves out and ramps the new ones back up.
+          for (let i = 0; i < 90; i++) await api.step(1 / 30, false);
+          const mine = b.lightSlots.findIndex((s) => s.torch === torchIndex);
+          await api.step(1 / 30, true);
+          const liveFrame = snap();
+          const live = lum(liveFrame);
+          zeroMine = mine;
+          await api.step(1 / 30, true);
+          const moon = lum(snap());
+          zeroMine = -1;
+          if (d === 3) await save('shot_torch_3m', liveFrame);
+          if (d === 16) await save('shot_torch_16m', liveFrame);
+          rows.push(`  ${String(d).padStart(2)} m: torch lifts ${(live - moon).toFixed(1)} `
+            + `(no torch ${moon.toFixed(1)}, with ${live.toFixed(1)}) `
+            + `${mine >= 0 ? `slot ${mine} at ${b.lightSlots[mine].cur.toFixed(2)}` : 'UNOWNED'}`);
+        }
+        await info(`torch pool reach from a camp torch at y=${tr.y.toFixed(2)}:\n` + rows.join('\n'));
+        await post('/__done', 'done');
+        return;
+      }
       if (q.get('shotCrop')) {
         const [x, y, w, h] = q.get('shotCrop').split(',').map(Number);
         const z = Number(q.get('shotZoom') || 3);

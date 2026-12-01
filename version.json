@@ -1,6 +1,6 @@
 {
-  "version": "1.11.11",
+  "version": "1.11.12",
   "url": "NightfallIsland.zip",
-  "sha256": "bc3e0c9fb8c19d58a31406859a9ca0a086d6540788b97689cb2d93c6815a0bb4",
-  "notes": "Rain now fills hollows instead of wetting everything: undersides and roof-sheltered ground stay dry, rough surfaces darken without turning shiny"
+  "sha256": "ebd3e215a9352ddd9b148676a5ce0963cc29ceeee87cd54af1d9ef01f4cefb41",
+  "notes": ""
 }

@@ -10,7 +10,7 @@ const { configureMap, ZONES, WALLS, GATES, WINDOWS, STATIONS, WINDOW_SPACING, WI
 const { Buildings } = await import('../js/buildings.js');
 const { World } = await import('../js/world.js');
 const { Game } = await import('../js/game.js');
-const { Base, planLightSlots } = await import('../js/base.js');
+const { Base, planLightSlots, TORCH } = await import('../js/base.js');
 const { WEAPONS, RECOIL, weaponStats } = await import('../js/weapons.js');
 const { AudioEngine } = await import('../js/audio.js');
 const { KeyBindings } = await import('../js/keybinds.js');
@@ -214,6 +214,55 @@ for (const [width, height] of [[1919, 1079], [720, 1281]]) {
     check(storm.rainLevelAt(before(storm)) > 0.1 && clear.rainLevelAt(before(clear)) < 0.02,
       'Storm maps drizzle between squalls, clear maps stay dry');
   }
+}
+// Torch reach: under r155+ physically-correct falloff a point light delivers
+// intensity / distance^decay (the distance argument only windows the far end),
+// so the kit has to stay above the night sky light - World.hemi at its
+// storm-night value of 0.31 - well down the palisade, or a visible torch
+// lights nothing around it. The old 9 @ decay 1.6 was already under the sky
+// at 10 m, which is what the capture probe measured as 2 of 255 at 16 m.
+{
+  const litAt = (d) => TORCH.intensity / Math.max(Math.pow(d, TORCH.decay), 0.01)
+    * Math.pow(Math.max(0, 1 - Math.pow(d / TORCH.distance, 4)), 2);
+  check(litAt(12) > 0.31, `A camp torch out-lights the night sky at 12 m (${litAt(12).toFixed(2)})`);
+  check(litAt(20) > 0.1, `A camp torch still reads at 20 m (${litAt(20).toFixed(2)})`);
+  check(litAt(2) < 12, `A torch does not bleach the boards it stands in (${litAt(2).toFixed(1)})`);
+}
+// Rain audio: the sheet sits under the rest of the ambience and the drops
+// carry the sense of rain. Half a full downpour's wash used to sit at 0.44
+// with a 0.19 Hz sweep on the filter, which reads as a repeating woosh.
+{
+  const a = new AudioEngine();
+  a.ctx = { currentTime: 0 };
+  let wash = -1;
+  a.rainGain = { gain: { cancelScheduledValues: () => {}, linearRampToValueAtTime: (v) => { wash = v; } } };
+  a.rainCut = { frequency: { setTargetAtTime: () => {} } };
+  a.setRain(1);
+  check(wash > 0 && wash <= 0.25, `Heavy rain keeps the wash under the mix (${wash.toFixed(2)})`);
+  a.setRain(0);
+  check(wash === 0, 'A dry world leaves the wash silent');
+  let hits = [];
+  a.noiseHit = (o) => hits.push(o);
+  a.bird = a.cricket = a.howl = () => {};
+  a.day = 1;
+  a.rainL = 1;
+  a.nextDrop = 0;
+  for (let i = 0; i < 1800; i++) { // 60 s of frames at 30 fps
+    a.ctx.currentTime = i / 30;
+    a.ambience(1 / 30);
+  }
+  const dense = hits.length;
+  check(dense > 700 && dense < 1800, `A downpour lands ${dense} drop hits over 60 s`);
+  const short = hits.filter((h) => h.dur < 0.16).length;
+  check(short === dense, 'Every rain drop is a short strike, not a sustained wash');
+  check(hits.some((h) => h.pan > 0) && hits.some((h) => h.pan < 0), 'Rain lands on both sides');
+  check(hits.filter((h) => h.type === 'bandpass').length > dense / 3,
+    'Most rain reads as a strike on a hard surface, with the soil thuds as the minority');
+  hits = [];
+  a.rainL = 0.1;
+  a.nextDrop = 0;
+  for (let i = 0; i < 1800; i++) { a.ctx.currentTime = i / 30; a.ambience(1 / 30); }
+  check(hits.length < dense / 2, `A light drizzle thins out to ${hits.length} hits`);
 }
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);

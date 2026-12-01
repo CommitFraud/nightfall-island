@@ -135,30 +135,36 @@ export class AudioEngine {
     lfo2.connect(lfo2Amt).connect(this.windGain.gain);
     lfo2.start();
 
-    // --- rain: the shared noise buffer with its low end cut away, so the
-    // sheet reads as hiss rather than wind. The gain is driven from the
-    // world's rain level (setRain); the modulation lives on the filter so a
-    // dry world stays silent instead of breathing a phantom drizzle.
+    // --- rain: rain gets its own noise loop. Reusing the shared 2 s buffer
+    // made the same hiss come back every two seconds, and a slow filter
+    // sweep on top of that read as a woosh - a hand over a microphone, not
+    // weather. An 11.3 s loop with its density drifting along the length
+    // never repeats a stretch the ear can catch, and the level modulation
+    // lives in the drop patter below instead of in a filter.
     this.rainGain = ctx.createGain();
     this.rainGain.gain.value = 0;
+    const rainLen = Math.floor(ctx.sampleRate * 11.3);
+    this.rainNoise = ctx.createBuffer(1, rainLen, ctx.sampleRate);
+    const rainData = this.rainNoise.getChannelData(0);
+    for (let i = 0; i < rainLen; i++) {
+      // Waves on the order of seconds, incommensurate with the loop length:
+      // patches of harder and softer rain inside the sheet. Anything faster
+      // than about a hertz and the bed starts buzzing instead of falling.
+      const s = i / ctx.sampleRate;
+      const band = 0.62 + 0.38 * Math.abs(Math.sin(s * 1.9) + 0.4 * Math.sin(s * 0.83));
+      rainData[i] = (Math.random() * 2 - 1) * Math.min(1, band);
+    }
     const rainSrc = ctx.createBufferSource();
-    rainSrc.buffer = this.noise;
+    rainSrc.buffer = this.rainNoise;
     rainSrc.loop = true;
-    const rainCut = ctx.createBiquadFilter();
-    rainCut.type = 'highpass';
-    rainCut.frequency.value = 900;
-    this.rainCut = rainCut;
+    this.rainCut = ctx.createBiquadFilter();
+    this.rainCut.type = 'highpass';
+    this.rainCut.frequency.value = 900;
     this.rainTop = ctx.createBiquadFilter();
     this.rainTop.type = 'lowpass';
     this.rainTop.frequency.value = 6500;
-    rainSrc.connect(rainCut).connect(this.rainTop).connect(this.rainGain).connect(this.ambBus);
+    rainSrc.connect(this.rainCut).connect(this.rainTop).connect(this.rainGain).connect(this.ambBus);
     rainSrc.start();
-    const rainLfo = ctx.createOscillator();
-    rainLfo.frequency.value = 0.19;
-    const rainLfoAmt = ctx.createGain();
-    rainLfoAmt.gain.value = 2200;
-    rainLfo.connect(rainLfoAmt).connect(this.rainTop.frequency);
-    rainLfo.start();
 
     this.ctx = ctx; // set only after everything initialized cleanly
   }
@@ -174,7 +180,10 @@ export class AudioEngine {
     this.rainL = level;
     if (!this.ctx || !this.rainGain) return;
     const now = this.ctx.currentTime;
-    const target = level <= 0.02 ? 0 : 0.14 + 0.3 * level;
+    // Half the old sheet level: at 0.44 the wash sat over every other
+    // ambience track, and the drop patter below - not the wash - is what has
+    // to carry the sense of rain.
+    const target = level <= 0.02 ? 0 : 0.07 + 0.15 * level;
     this.rainGain.gain.cancelScheduledValues(now);
     this.rainGain.gain.linearRampToValueAtTime(target, now + 0.15);
     // heavier rain loses more of the top end (the classic wash)
@@ -198,25 +207,43 @@ export class AudioEngine {
       this.cricket();
       this.nextCricket = now + 0.3 + Math.random() * 1.2;
     }
-    // Individual drops and drips: the loop is a wash, these are the shapes
-    // the ear reads as rain. Denser and louder the harder it falls.
-    if (rain > 0.08 && now >= (this.nextDrip || 0)) {
-      this.drip();
-      this.nextDrip = now + 0.05 + Math.random() * (0.42 - 0.34 * rain);
+    // The drops: the loop is only the bed, and these short hits are the shapes
+    // the ear reads as rain landing on the ground. Two layers - a bright tick
+    // off hard stuff, a duller thud into soil and leaves - landing on no
+    // regular beat, and denser the harder it falls.
+    if (rain > 0.06 && now >= (this.nextDrop || 0)) {
+      this.drop();
+      this.nextDrop = now + 0.03 + Math.random() * (0.26 - 0.22 * rain);
     }
   }
 
-  drip() {
+  // One raindrop landing: a tight bandpass tick for the strike, and a lower,
+  // longer hit for the same drop's weight. The tick is the majority, so a
+  // downpour reads as a surface being struck rather than as hiss.
+  drop() {
     const r = this.rainL;
-    this.noiseHit({
-      dur: 0.04 + Math.random() * 0.08,
-      vol: 0.03 + 0.11 * r,
-      freq: 900 + Math.random() * 3200,
-      freqEnd: 300 + Math.random() * 900,
-      q: 0.9,
-      pan: Math.random() * 1.6 - 0.8,
-      bus: this.ambBus
-    });
+    if (Math.random() < 0.7) {
+      this.noiseHit({
+        dur: 0.02 + Math.random() * 0.05,
+        vol: 0.04 + 0.09 * r,
+        type: 'bandpass',
+        freq: 1200 + Math.random() * 3400,
+        freqEnd: 700 + Math.random() * 1500,
+        q: 2.5 + Math.random() * 2.5,
+        pan: Math.random() * 1.6 - 0.8,
+        bus: this.ambBus
+      });
+    } else {
+      this.noiseHit({
+        dur: 0.06 + Math.random() * 0.09,
+        vol: 0.03 + 0.06 * r,
+        type: 'lowpass',
+        freq: 380 + Math.random() * 420,
+        q: 1.4,
+        pan: Math.random() * 1.6 - 0.8,
+        bus: this.ambBus
+      });
+    }
   }
 
   bird() {

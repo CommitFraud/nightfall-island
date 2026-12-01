@@ -8,6 +8,13 @@ import { label } from './sprites.js';
 
 const BOARDS = 5;
 
+// The torch light kit. Under r155+ physically-correct falloff a point light
+// delivers intensity / distance^decay, and the `distance` argument only
+// windows the far end of that curve (see three's getDistanceAttenuation):
+// these numbers, not a reach setting, decide how far a camp torch throws
+// light onto the walls and the ground.
+export const TORCH = { color: 0xff9a48, intensity: 14, distance: 34, decay: 1.4 };
+
 // Sharpened palisade log, unit radius / unit height (base at y=0).
 function logGeometry() {
   const pts = [
@@ -154,9 +161,11 @@ export class Base {
     }
     this.lights = [];
     for (let i = 0; i < 8; i++) {
-      // Reach used to stop at 17 m, so a window went from black to lit as you
-      // closed on it. 30 m keeps a torch you can see actually lighting it.
-      const L = new THREE.PointLight(0xff9a48, 0, 30, 1.6);
+      // At 9 with decay 1.6 the pool had already fallen to the level of the
+      // night sky light by 10 m (measured: it lifted the frame by 2 of 255 at
+      // 16 m), so a torch you could see lit nothing around it. The kit in
+      // TORCH keeps the pool above the moonlight out to ~20 m.
+      const L = new THREE.PointLight(TORCH.color, 0, TORCH.distance, TORCH.decay);
       L.castShadow = false;
       this.scene.add(L);
       this.lights.push(L);
@@ -228,7 +237,7 @@ export class Base {
     for (let i = 0; i < this.lights.length; i++) {
       const slot = this.lightSlots[i];
       const L = this.lights[i];
-      const target = on > 0.01 && next[i] >= 0 ? 9 * on * this.torches[next[i]].flicker : 0;
+      const target = on > 0.01 && next[i] >= 0 ? TORCH.intensity * on * this.torches[next[i]].flicker : 0;
       if (slot.torch !== next[i]) {
         // still parked on the torch it is leaving: fade out, swap in the dark
         slot.cur -= slot.cur * (1 - Math.exp(-dt * 9));
