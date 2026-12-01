@@ -29,13 +29,16 @@ export function createTerrainMaterial(tex, waterLevel) {
       .replace('#include <common>', `#include <common>
         attribute vec4 splat;
         attribute float paving;
+        attribute vec3 puddle;
         varying float vPaving;
         varying vec4 vSplat;
         varying vec3 vTPos;
-        varying vec3 vTNrm;`)
+        varying vec3 vTNrm;
+        varying vec3 vPuddle;`)
       .replace('#include <fog_vertex>', `#include <fog_vertex>
         vSplat = splat;
         vPaving = paving;
+        vPuddle = puddle;
         vTPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
         vTNrm = normalize(mat3(modelMatrix) * objectNormal);`);
 
@@ -44,13 +47,16 @@ export function createTerrainMaterial(tex, waterLevel) {
         uniform sampler2D tGrass, tGrassN, tSand, tSandN, tRock, tRockN, tSnow, tSnowN;
         uniform sampler2D tPaving, tPavingN;
         uniform sampler2D tPavingAO, tRockAO;
-        varying float vPaving;
         uniform float uWater;
         uniform float uRain;
         uniform float uNormalStrength;
         varying vec4 vSplat;
         varying vec3 vTPos;
         varying vec3 vTNrm;
+        varying float vPaving;
+        // Basin capacity, roof shelter and a per-cell phase, interpolated
+        // straight off the terrain's own vertices (see World.buildTerrain).
+        varying vec3 vPuddle;
         // Two scales mixed together hide texture repetition.
         vec4 layer(sampler2D t, vec2 p, float s) {
           return mix(texture2D(t, p * s), texture2D(t, p * s * 0.21 + 0.37), 0.38);
@@ -128,19 +134,49 @@ export function createTerrainMaterial(tex, waterLevel) {
           tDetailN = normalize(mix(tDetailN, tWN + vec3(nP.x, 0.0, nP.y) * uNormalStrength * 0.56, path));
         }
 
-        // Rain sores the ground darker and slick: albedo drops, roughness
-        // collapses toward a sheen that the sun/moon can pick up. The already
-        // wet sand band takes less of it, since it started out dark.
-        float rainW = uRain * (1.0 - 0.35 * wet);
-        albedo *= 1.0 - 0.3 * rainW;
-        tRough = mix(tRough, 0.2, rainW * 0.85);
+        // --- rain: hollows fill, faces and undersides do not -----------------
+        // tRoughDry is the dry roughness of whatever layer won here, and it
+        // drives how much sheen the water is allowed to add: damp grass stays
+        // matte, damp stone turns slick, and only standing water mirrors.
+        float tRoughDry = tRough;
+        vec3 pud = vPuddle;
+        float shelter = pud.g;                    // a roof slab overhead
+        float up = smoothstep(0.12, 0.72, tWN.y); // steep faces and undersides stay dry
+        float rain = uRain * (1.0 - shelter);
+        // A basin only stands water if it has somewhere to put it: the capacity
+        // the bake measured in .r (jittered per cell so rims read ragged rather
+        // than following the grid) has to clear a threshold that falls as the
+        // storm deepens, so shallow hollows join in late instead of the whole
+        // island mirroring at once. .b phases neighbouring basins apart.
+        float need = mix(0.66, 0.20, rain) - (pud.b - 0.5) * 0.12;
+        float pool = smoothstep(need, need + 0.12, pud.r) * smoothstep(0.04, 0.25, rain) * up;
+        // Damp film around the puddles: broad and dark, but its sheen is
+        // proportional to how smooth the dry surface already was, squared, so
+        // soaked grass (roughness 0.93) stays matte.
+        float film = clamp(rain, 0.0, 1.0) * up * (1.0 - pool * 0.9);
+        float matte = 1.0 - clamp(tRoughDry, 0.0, 1.0);
+        float gloss = pool * 0.95 + film * matte * matte * 0.8;
+        albedo *= 1.0 - (0.10 + 0.30 * tRoughDry) * film - 0.52 * pool;
+        // A wet surface can never be slicker than the water film on it allows:
+        // the floor of the mix scales with the dry value, so damp cloth (0.97)
+        // settles around 0.6 while damp paving goes near 0.1.
+        float slick = mix(0.06, 0.62, clamp(tRoughDry, 0.0, 1.0));
+        tRough = mix(tRough, min(tRough, slick), max(pool, film * 0.9));
+        float wetSpec = gloss;
 
         diffuseColor.rgb *= albedo;
       `)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         roughnessFactor = tRough;`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        normal = normalize((viewMatrix * vec4(tDetailN, 0.0)).xyz);`);
+        normal = normalize((viewMatrix * vec4(tDetailN, 0.0)).xyz);`)
+      // The env boost has to happen after the lighting terms exist. Uniforms
+      // cannot be reassigned in GLSL ES, so the reflected light itself is
+      // scaled instead of envMapIntensity: a puddle doubles the sky it mirrors,
+      // and damp ground adds a little of the sun/moon streak.
+      .replace('#include <aomap_fragment>', `#include <aomap_fragment>
+        reflectedLight.indirectSpecular *= 1.0 + 2.6 * wetSpec;
+        reflectedLight.directSpecular *= 1.0 + 1.1 * wetSpec;`);
   };
   mat.customProgramCacheKey = () => 'terrain-splat-paving';
   return mat;
@@ -398,6 +434,85 @@ export function addWind(mat, shared, { amp = 0.04, pivot = 1.0, freq = 1.3, key 
   };
   mat.customProgramCacheKey = () => key;
   return mat;
+}
+
+// Wetness for standard materials, in the shader rather than by mutating
+// material.roughness per frame: rain only lands on surfaces that face the sky,
+// something overhead keeps a prop dry, and how slick a wet surface becomes
+// depends on how rough it was dry. All of that is carried in uniforms, and the
+// shelter term is resolved once on the CPU, because a per-fragment texture
+// lookup here measured 2.3x the frame cost in the software renderer.
+export function installWetness(mat, wet, sky, cover = 0) {
+  if (!mat || mat.userData.wetPatched || mat.userData.wetExempt) return false;
+  if (!mat.isMeshStandardMaterial && !mat.isMeshPhysicalMaterial) return false;
+  mat.userData.wetPatched = true;
+  const dryRough = mat.roughness;
+  // Double-sided things are leaves, blades and cloth: rain soaks them
+  // whatever way they point, so their facing mask is mostly darkening. Rigid
+  // single-sided timber, metal and stone use the full mask, which is what
+  // keeps the underside of a rail or a bench dry.
+  const facing = mat.side === THREE.DoubleSide ? 0.35 : 1.0;
+  mat.userData.wetCover = { value: cover };
+  const prev = mat.onBeforeCompile;
+  mat.onBeforeCompile = (shader) => {
+    if (prev) prev(shader);
+    shader.uniforms.uWet = wet;
+    shader.uniforms.uWetSky = sky;
+    shader.uniforms.uWetBase = { value: dryRough };
+    shader.uniforms.uWetFacing = { value: facing };
+    shader.uniforms.uWetCover = mat.userData.wetCover;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform float uWet;
+        uniform float uWetBase;
+        uniform float uWetFacing;
+        uniform float uWetCover;
+        uniform vec3 uWetSky;`)
+      // roughnessmap_fragment runs *before* the shading normal exists in this
+      // three build, so the whole wetness term rides on normal_fragment_maps
+      // instead: by then `normal` is the view-space, normal-mapped vector the
+      // mask needs, and roughnessFactor/diffuseColor are already declared.
+      // uWetSky is the world's up vector already rotated into view space by
+      // the CPU once a frame (see World.applyWetness): a mat4 multiply per
+      // fragment measured far too costly in the software renderer.
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        // Rain lands up: the facing mask keeps the underside of a rail, a
+        // beam soffit or a blade flat dry.
+        float wetFacing = smoothstep(0.05, 0.55, dot(normal, uWetSky));
+        float wet = clamp(uWet * (1.0 - uWetCover) * mix(1.0, wetFacing, uWetFacing), 0.0, 1.0);
+        // The wet floor scales with the dry value, so damp cloth (0.97)
+        // settles around 0.62 while painted metal can go near 0.08.
+        float wetFloor = mix(0.06, 0.62, clamp(uWetBase, 0.0, 1.0));
+        roughnessFactor = mix(roughnessFactor, min(roughnessFactor, wetFloor), wet);
+        // Darkening scales the other way: porous surfaces drink water.
+        diffuseColor.rgb *= 1.0 - (0.10 + 0.34 * uWetBase) * wet;`)
+      // Uniforms cannot be reassigned in GLSL ES, so the reflected light is
+      // scaled instead of envMapIntensity. A rough surface still scatters
+      // light when wet, so its reflection gain stays small.
+      .replace('#include <aomap_fragment>', `#include <aomap_fragment>
+        float wetGain = wet * (1.0 - uWetBase * 0.8);
+        reflectedLight.indirectSpecular *= 1.0 + 2.4 * wetGain;
+        reflectedLight.directSpecular *= 1.0 + 0.9 * wetGain;`);
+  };
+  // Keep every patched material on its own program family: the wind materials
+  // are already keyed, and the default key would otherwise let a patched and
+  // an unpatched material with the same parameters share a program.
+  const prevKey = mat.customProgramCacheKey ? mat.customProgramCacheKey() : '';
+  mat.customProgramCacheKey = () => `wet:${prevKey}`;
+  return true;
+}
+
+// Is a static object out of the rain? Decided once, from the baked shelter
+// grid (see World.bakeShelter): the cell under the object's centre has to be
+// covered. Anything that moves, or that spans more than a few metres, reports
+// exposed so the shader keeps the facing mask as the only gate.
+export function shelteredAt(puddleData, puddleGrid, size, centre, radius) {
+  if (!puddleData || !centre || radius > 4) return 0;
+  const N = puddleGrid;
+  const i = Math.floor((centre.x / size + 0.5) * N);
+  const j = Math.floor((centre.z / size + 0.5) * N);
+  if (i < 0 || j < 0 || i >= N || j >= N) return 0;
+  return puddleData[(j * N + i) * 4 + 1] > 127 ? 1 : 0;
 }
 
 // Grass field: blades live in a tile that wraps around the camera; height,

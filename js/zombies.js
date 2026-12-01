@@ -141,6 +141,15 @@ export class ZombieManager {
     G.limbStump = new THREE.CylinderGeometry(0.04, 0.046, 0.05, 12);
     this.woundCoreMat = new THREE.MeshPhysicalMaterial({ color: 0x190202, roughness: 0.2, clearcoat: 1, clearcoatRoughness: 0.15 });
     this.woundSmearMat = new THREE.MeshPhysicalMaterial({ color: 0x4a0905, roughness: 0.35, clearcoat: 0.8, clearcoatRoughness: 0.3 });
+    // These bodies are built lazily, so their materials are not in the scene
+    // graph when World.collectWetMaterials walks it. Wet the shared instances
+    // here instead: a zombie that lopes out of the treeline is already soaked,
+    // and its underside still keeps its dry dust.
+    for (const m of [...this.skinMats, ...this.shirtMats, ...this.pantMats,
+      this.bootMat, this.mouthMat, this.teethMat, this.stumpMat,
+      this.woundCoreMat, this.woundSmearMat]) {
+      world.wetify(m);
+    }
     this.gibGroup = new THREE.Group();
     scene.add(this.gibGroup);
     this.gibs = [];

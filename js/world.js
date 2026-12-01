@@ -4,7 +4,8 @@ import { fbm, mulberry32 } from './noise.js';
 import { createTextures } from './textures.js';
 import { ZONES, WALLS, WALL_H, SILL_H, zoneDistance, nearKeepClear } from './layout.js';
 import {
-  createTerrainMaterial, createSkyMaterial, createWaterMaterial, addWind, createGrassMaterial, createRockMaterial
+  createTerrainMaterial, createSkyMaterial, createWaterMaterial, addWind, createGrassMaterial, createRockMaterial,
+  installWetness, shelteredAt
 } from './materials.js';
 import {
   makeBroadleaf, makePine, makeBush, makeRock, makeGrassBlade, makeFlower, foliageTextures
@@ -20,6 +21,39 @@ const BLADES_PER_M2 = 18;  // at 100% density
 const FLOWER_MAX = 3200;
 const H_MIN = -20;         // range of the baked heightmap used by the water shader
 const H_RANGE = 40;
+
+// Separable sliding-window extreme over a square neighbourhood: take the row
+// extreme first, then the column extreme. max/min are associative, so two
+// passes of (2r+1) taps give the same answer as (2r+1)^2 taps per cell -
+// ~1.2M reads for a 256^2 grid instead of ~8M.
+function separableExtreme(src, N, radius, pick) {
+  const rows = new Float32Array(N * N);
+  const out = new Float32Array(N * N);
+  const lo = -radius;
+  const hi = radius;
+  for (let j = 0; j < N; j++) {
+    const base = j * N;
+    for (let i = 0; i < N; i++) {
+      let best = pick === Math.max ? -Infinity : Infinity;
+      for (let k = lo; k <= hi; k++) {
+        const c = i + k < 0 ? 0 : i + k > N - 1 ? N - 1 : i + k;
+        best = pick(best, src[base + c]);
+      }
+      rows[base + i] = best;
+    }
+  }
+  for (let j = 0; j < N; j++) {
+    for (let i = 0; i < N; i++) {
+      let best = pick === Math.max ? -Infinity : Infinity;
+      for (let k = lo; k <= hi; k++) {
+        const c = j + k < 0 ? 0 : j + k > N - 1 ? N - 1 : j + k;
+        best = pick(best, rows[c * N + i]);
+      }
+      out[j * N + i] = best;
+    }
+  }
+  return out;
+}
 
 function smoothstep(a, b, x) {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -199,6 +233,13 @@ export class World {
       wind: { value: 1 },
       grassDist: { value: 90 }
     };
+    // Shared wetness level for every standard material's wetness pass (see
+    // materials.installWetness): one object, one write per frame.
+    this.wetU = { value: 0 };
+    // The world's up vector in view space, refreshed once a frame (see update)
+    // so the wetness mask costs a dot product instead of a matrix multiply
+    // per fragment. Wrapped as a uniform object, like wetU.
+    this.wetSky = { value: new THREE.Vector3(0, 1, 0) };
     this.envTod = -1;
   }
 
@@ -244,10 +285,11 @@ export class World {
   }
 
   // Wet surfaces. Collected once after every subsystem has built its meshes
-  // (base timber and buildings are constructed after World.build), and captured
-  // at their dry values so a squall can darken and slick them, then let them
-  // dry back. The terrain opts out: its shader already owns roughness, so rain
-  // goes through its uRain uniform instead (see js/materials.js).
+  // (base timber and buildings are constructed after World.build), and each
+  // material gets the shared wetness shader pass (see materials.installWetness)
+  // with its dry roughness captured as a uniform. The terrain opts out of
+  // that pass - it owns its own roughness and puddle logic - and rain for it
+  // runs through the uRain uniform in js/materials.js.
   collectWetMaterials(scene) {
     this.wetMats = [];
     scene.traverse((o) => {
@@ -261,14 +303,53 @@ export class World {
         this.wetMats.push(m);
       }
     });
+    // Shelter is decided on the CPU and carried as a uniform, because a
+    // per-fragment lookup of the shelter grid cost 2.3x the frame in the
+    // software renderer. It is AND-ed over every mesh that shares a material,
+    // so a material used both under a roof and out in the open stays exposed,
+    // and instanced meshes always report exposed: one uniform cannot describe
+    // a hundred placements.
+    const coverOf = new Map();
+    scene.traverse((o) => {
+      if (!o.material) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      let covered = 0;
+      if (!o.isInstancedMesh && o.geometry) {
+        if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere();
+        const radius = o.geometry.boundingSphere ? o.geometry.boundingSphere.radius : 1;
+        covered = shelteredAt(this.puddleData, this.puddleGrid, SIZE, o.position, radius);
+      }
+      for (const m of mats) {
+        if (!this.wetMats.includes(m)) continue;
+        coverOf.set(m, coverOf.has(m) ? Math.min(coverOf.get(m), covered) : covered);
+      }
+    });
+    let installed = 0;
+    for (const m of this.wetMats) {
+      if (installWetness(m, this.wetU, this.wetSky, coverOf.get(m) || 0)) installed++;
+    }
+    this.wetInstalled = installed;
+    return installed;
   }
 
+  // One write per frame drives every wet material and the terrain: uWet is a
+  // shared uniform object, so the shader sees the level immediately.
   applyWetness(w) {
-    for (const m of this.wetMats) {
-      m.color.copy(m.userData.dryColor).multiplyScalar(1 - 0.32 * w);
-      m.roughness = m.userData.dryRough * (1 - 0.55 * w);
-      m.envMapIntensity = m.userData.dryEnv * (1 + 1.6 * w);
+    this.wetU.value = w;
+    if (this.terrainMat?.userData?.uniforms?.uRain) {
+      this.terrainMat.userData.uniforms.uRain.value = w;
     }
+  }
+
+  // Install the shared wetness pass on a material that was built outside the
+  // scene graph. Zombie bodies are created lazily, but their skins, garments
+  // and gore are shared material instances, so wetting them once at construction
+  // covers every body that walks out later. Their cover stays 0: they roam, so
+  // only the facing mask applies to them.
+  wetify(mat) {
+    if (!installWetness(mat, this.wetU, this.wetSky, 0)) return false;
+    if (this.wetMats) this.wetMats.push(mat);
+    return true;
   }
 
   // Shadow map refresh policy lives here because the shadow pass is the most
@@ -347,6 +428,12 @@ export class World {
     scene.add(this.moonLight);
     this.setShadowQuality(2);
 
+    // One CPU pass over the height field feeds the terrain mesh, the water
+    // depth map and the puddle basins, so all three agree cell for cell.
+    this.heightN = 256;
+    this.heightGrid = this.bakeHeights(this.heightN);
+    this.bakePuddles(this.heightGrid, this.heightN);
+
     this.buildTerrain(scene, tex);
     this.buildCourtyardDetail(scene);
     this.buildWater(scene, tex);
@@ -355,8 +442,25 @@ export class World {
     this.buildSeaStacks(scene);
     this.buildGrid();
     this.buildings = new Buildings(scene, this, tex);
+    // Roofs decide which ground and props stay out of the rain, so the shelter
+    // channel is filled as soon as the slabs exist - before any wet material
+    // samples the texture.
+    this.bakeShelter(this.buildings);
+    this.refreshPuddleAttribute();
     this.buildGrass(scene);
     this.buildSkyObjects(scene, tex);
+  }
+
+  // The puddle field as a vertex lookup, not a texture: the terrain mesh is
+  // already a 1 m grid, so each vertex reads its cell once and the GPU gets
+  // interpolated capacities for free. Sampling a puddle texture measured far
+  // costlier in the software renderer than the dot product it feeds.
+  puddleAt(x, z) {
+    const N = this.puddleGrid;
+    const i = Math.min(N - 1, Math.max(0, Math.floor((x / SIZE + 0.5) * N)));
+    const j = Math.min(N - 1, Math.max(0, Math.floor((z / SIZE + 0.5) * N)));
+    const p = (j * N + i) * 4;
+    return [this.puddleData[p] / 255, this.puddleData[p + 1] / 255, this.puddleData[p + 2] / 255];
   }
 
   buildTerrain(scene, tex) {
@@ -366,6 +470,8 @@ export class World {
     const colors = new Float32Array(pos.count * 3);
     const splat = new Float32Array(pos.count * 4);
     const paving = new Float32Array(pos.count);
+    // capacity, shelter, phase (see World.bakePuddles / bakeShelter)
+    const puddle = new Float32Array(pos.count * 3);
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
       const z = pos.getZ(i);
@@ -375,6 +481,7 @@ export class World {
       const sGrass = w[0];
       splat.set(w, i * 4);
       paving[i] = courtyardPaving(x, z);
+      puddle.set(this.puddleAt(x, z), i * 3);
 
       // Macro tint: large-scale brightness/hue drift breaks up tiling.
       const m = fbm(x * 1.3 + 300, z * 1.3 - 200) / 1.87;
@@ -387,6 +494,10 @@ export class World {
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.setAttribute('splat', new THREE.BufferAttribute(splat, 4));
     geo.setAttribute('paving', new THREE.BufferAttribute(paving, 1));
+    geo.setAttribute('puddle', new THREE.BufferAttribute(puddle, 3));
+    // Kept so bakeShelter can push roof cover into the vertex attribute once
+    // the buildings exist.
+    this.terrainGeo = geo;
     geo.computeVertexNormals();
     this.terrainMat = createTerrainMaterial(tex, WATER_LEVEL);
     const terrain = new THREE.Mesh(geo, this.terrainMat);
@@ -456,16 +567,13 @@ export class World {
   }
 
   buildWater(scene, tex) {
-    // Bake the terrain height so the water shader knows its own depth.
-    const N = 256;
+    // Bake the terrain height so the water shader knows its own depth. Reuses
+    // the grid the puddle basins were derived from (see build()).
+    const N = this.heightN;
+    const heights = this.heightGrid;
     const data = new Uint8Array(N * N);
-    for (let j = 0; j < N; j++) {
-      for (let i = 0; i < N; i++) {
-        const x = ((i + 0.5) / N - 0.5) * SIZE;
-        const z = ((j + 0.5) / N - 0.5) * SIZE;
-        const h = this.getHeight(x, z);
-        data[j * N + i] = Math.max(0, Math.min(255, ((h - H_MIN) / H_RANGE) * 255));
-      }
+    for (let i = 0; i < N * N; i++) {
+      data[i] = Math.max(0, Math.min(255, ((heights[i] - H_MIN) / H_RANGE) * 255));
     }
     const hTex = new THREE.DataTexture(data, N, N, THREE.RedFormat, THREE.UnsignedByteType);
     hTex.magFilter = THREE.LinearFilter;
@@ -478,6 +586,128 @@ export class World {
     water.position.y = WATER_LEVEL;
     scene.add(water);
     this.water = water;
+  }
+
+  // The same height field on the CPU, once, so both the water and the puddle
+  // bake agree cell for cell.
+  bakeHeights(N = 256) {
+    const heights = new Float32Array(N * N);
+    for (let j = 0; j < N; j++) {
+      for (let i = 0; i < N; i++) {
+        const x = ((i + 0.5) / N - 0.5) * SIZE;
+        const z = ((j + 0.5) / N - 0.5) * SIZE;
+        heights[j * N + i] = this.getHeight(x, z);
+      }
+    }
+    return heights;
+  }
+
+  // Roof cover is baked after the terrain mesh was built, so push the finished
+  // field into the vertex attribute the splat shader reads (see buildTerrain).
+  refreshPuddleAttribute() {
+    const geo = this.terrainGeo;
+    const attr = geo?.attributes?.puddle;
+    if (!attr || !this.puddleData) return;
+    const pos = geo.attributes.position;
+    const N = this.puddleGrid;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      const ci = Math.min(N - 1, Math.max(0, Math.floor((x / SIZE + 0.5) * N)));
+      const cj = Math.min(N - 1, Math.max(0, Math.floor((z / SIZE + 0.5) * N)));
+      const p = (cj * N + ci) * 4;
+      attr.setXYZ(i, this.puddleData[p] / 255, this.puddleData[p + 1] / 255, this.puddleData[p + 2] / 255);
+    }
+    attr.needsUpdate = true;
+  }
+
+  // Rain does not wet the ground evenly: it stands in the hollows. Every cell
+  // of the baked height grid is compared with the rim around it (a separable
+  // sliding-window min/max, so this is ~1.5M array reads, not 8M), and a cell
+  // becomes a basin if the ground around it is high and the ground is not
+  // itself steep. Channels: R = basin capacity (how deep it holds before it
+  // overflows, times a per-cell jitter that makes the rim ragged), G = how
+  // sheltered the cell is (filled once the buildings exist), B = a per-cell
+  // phase so neighbouring basins do not flood in lockstep.
+  bakePuddles(heights, N = 256) {
+    const cell = SIZE / N;
+    const radius = 4; // ~6 m basin
+    const rnd = mulberry32(this.seed ^ 0x9e37);
+    const maxOf = separableExtreme(heights, N, radius, Math.max);
+    const minOf = separableExtreme(heights, N, radius, Math.min);
+    const data = new Uint8Array(N * N * 4);
+    for (let j = 0; j < N; j++) {
+      for (let i = 0; i < N; i++) {
+        const k = j * N + i;
+        const h = heights[k];
+        const rim = maxOf[k];
+        const floor = minOf[k];
+        const drop = rim - h;      // how far this cell sits below its rim
+        const rise = h - floor;    // how far it sits above its own basin floor
+        // Steep ground reads as a big drop too, so require the cell to be
+        // near the bottom of its neighbourhood and the neighbourhood itself
+        // to be gentle.
+        const slope = (rim - floor) / (radius * 2 * cell);
+        const x = ((i + 0.5) / N - 0.5) * SIZE;
+        const z = ((j + 0.5) / N - 0.5) * SIZE;
+        let basin = 0;
+        if (h > WATER_LEVEL - 0.4 && slope < 0.16 && rise < Math.max(0.12, drop * 0.45)) {
+          basin = Math.min(1, drop / 0.55) * (0.55 + 0.45 * rnd());
+        }
+        // Flagstone paving is dead flat, so the depression test finds nothing,
+        // yet it is exactly where courtyard puddles form: the stone is hard and
+        // the joints run full. Give paved cells a baseline capacity so rain
+        // sheets into them once it is heavy enough.
+        if (courtyardPaving(x, z) > 0.55) {
+          basin = Math.max(basin, 0.42 + 0.28 * rnd());
+        }
+        const p = k * 4;
+        data[p] = (basin * 255) | 0;
+        data[p + 1] = 0; // shelter, filled in by bakeShelter
+        data[p + 2] = (rnd() * 255) | 0;
+        data[p + 3] = 255;
+      }
+    }
+    // The field stays on the CPU: the terrain mesh is a 1 m grid, so each vertex
+    // reads its cell once and the GPU interpolates the rims for free, which
+    // measured cheaper than sampling this as a texture.
+    this.puddleData = data;
+    this.puddleGrid = N;
+    return data;
+  }
+
+  // Roof slabs keep the ground and the props under them out of the rain. Fills
+  // the shelter channel of the puddle field once the buildings exist;
+  // refreshPuddleAttribute then pushes it into the terrain's vertices, and
+  // collectWetMaterials reads it per object for the props (see below). Stair
+  // treads are skipped: they are thin, and shading the ground under an open
+  // staircase would be wrong.
+  bakeShelter(buildings) {
+    if (!this.puddleData) return;
+    const N = this.puddleGrid;
+    const data = this.puddleData;
+    const stairs = new Set(buildings.stairs);
+    let touched = 0;
+    const cover = (x0, x1, z0, z1) => {
+      const i0 = Math.max(0, Math.floor((x0 / SIZE + 0.5) * N));
+      const i1 = Math.min(N - 1, Math.ceil((x1 / SIZE + 0.5) * N));
+      const j0 = Math.max(0, Math.floor((z0 / SIZE + 0.5) * N));
+      const j1 = Math.min(N - 1, Math.ceil((z1 / SIZE + 0.5) * N));
+      for (let j = j0; j <= j1; j++) {
+        for (let i = i0; i <= i1; i++) {
+          data[(j * N + i) * 4 + 1] = 255;
+          touched++;
+        }
+      }
+    };
+    for (const s of buildings.slabs) {
+      if (stairs.has(s)) continue;
+      cover(s.min.x, s.max.x, s.min.z, s.max.z);
+    }
+    // Loft platforms are layout records, not slabs: left/right/z/width.
+    for (const loft of buildings.lofts) cover(loft.left, loft.right, loft.z - loft.width / 2, loft.z + loft.width / 2);
+    if (!touched) return;
+    this.puddlesSheltered = touched;
   }
 
   // Simple spatial hash so grass placement can avoid trunks quickly.
@@ -1152,8 +1382,12 @@ export class World {
     const sheltered = Number.isFinite(roof) ? 1 : 0;
     this.shelter = THREE.MathUtils.damp(this.shelter, sheltered, 7, dt);
     this.rainFx.update(dt, camera.position, this.rain * (1 - 0.92 * this.shelter), windX, windZ);
-    this.terrainMat.userData.uniforms.uRain.value = this.wet;
-    if (this.wetMats) this.applyWetness(this.wet);
+    // One write drives the whole wetness model: the shared uWet uniform for
+    // every standard material and the terrain's uRain (see applyWetness).
+    // The up-vector in view space is refreshed alongside it: the camera's
+    // matrix from the previous frame is good enough for a value this slow.
+    this.wetSky.value.set(0, 1, 0).transformDirection(camera.matrixWorldInverse);
+    this.applyWetness(this.wet);
 
   }
 }
