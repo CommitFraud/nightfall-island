@@ -151,6 +151,37 @@
         + ` | frame cpu avg ${avg.toFixed(1)} ms, p95 ${sorted[Math.floor(sorted.length * 0.95)].toFixed(1)} ms`
         + ` | zombies ${api.zombies.list.length}, rain ${w.rain.toFixed(2)}`);
       {
+        // Scene-graph cost per frame: how many objects walk updateMatrixWorld.
+        let objects = 0, frozen = 0;
+        api.scene.traverse((o) => { objects++; if (o.matrixWorldAutoUpdate === false) frozen++; });
+        const t0 = performance.now();
+        for (let i = 0; i < 60; i++) api.scene.updateMatrixWorld();
+        const graphMs = (performance.now() - t0) / 60;
+        await post('/__info', `scene graph: ${objects} objects (${frozen} frozen subtrees), `
+          + `updateMatrixWorld ${graphMs.toFixed(2)} ms/frame`);
+      }
+      {
+        // Where the draw calls come from: batch by material and object kind,
+        // so a merge/batching decision can be made on numbers.
+        const byMat = new Map();
+        let meshes = 0, instanced = 0, sprites = 0, points = 0;
+        api.scene.traverse((o) => {
+          if (o.isInstancedMesh) { instanced++; }
+          else if (o.isMesh) { meshes++; }
+          else if (o.isSprite) { sprites++; } else if (o.isPoints) { points++; }
+          const list = o.isMesh || o.isInstancedMesh ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+          for (const m of list) {
+            const kind = `${m.type}${m.map ? '/tex' : m.isSpriteMaterial ? '/sprite' : '/flat'}`;
+            byMat.set(kind, (byMat.get(kind) || 0) + 1);
+          }
+        });
+        const top = [...byMat.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
+        await post('/__info', `objects: ${meshes} meshes, ${instanced} instanced, ${sprites} sprites, ${points} points`
+          + ` | by material kind: ${top.map(([k, v]) => `${k}=${v}`).join(' ')}`
+          + ` | base group children=${api.director.base.group.children.length}`
+          + ` | buildings children=${api.world.buildings?.group?.children?.length ?? 'n/a'}`);
+      }
+      {
         const cam = api.camera.position;
         await post('/__info', `zombie faces: ` + api.zombies.list.map((z) => {
           const d = Math.hypot(z.pos.x - cam.x, z.pos.z - cam.z);
