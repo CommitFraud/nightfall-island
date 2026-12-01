@@ -106,6 +106,8 @@ def main():
     parser.add_argument("--dark", action="store_true", help="zero the torch light pool: judge glow by moonlight alone")
     parser.add_argument("--glow-ablate", action="store_true", help="hide the zombie eye glows and report what they lifted")
     parser.add_argument("--squall", action="store_true", help="jump the clock into the first scheduled rain squall")
+    parser.add_argument("--stats", type=int, default=0, metavar="FRAMES",
+                        help="no screenshot: report draw calls, triangles, programs and frame CPU time")
     parser.add_argument("--rain-ablate", action="store_true", help="hide the rain curtain and report what it covered")
     parser.add_argument("--wet-ablate", action="store_true", help="render one frame bone dry to measure the wet sheen")
     parser.add_argument("--crop", help="x,y,w,h of the frame to also save zoomed in")
@@ -131,6 +133,8 @@ def main():
         query["shotGlowAblate"] = "1"
     if args.squall:
         query["shotSquall"] = "1"
+    if args.stats:
+        query["shotStats"] = str(args.stats)
     if getattr(args, "rain_ablate", False):
         query["shotRainAblate"] = "1"
     if getattr(args, "wet_ablate", False):

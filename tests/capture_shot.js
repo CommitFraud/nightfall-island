@@ -106,6 +106,32 @@
       + `terrain uRain=${w.terrainMat?.userData?.uniforms?.uRain?.value?.toFixed?.(2)} `
       + `shelter=${w.shelter.toFixed(2)} curtain=${(w.rain * (1 - 0.92 * w.shelter)).toFixed(2)}`);
 
+    // --stats: no screenshot, just a frame-budget readout. autoReset is turned
+    // off so the counters accumulate over every pass of a frame (scene, AO,
+    // viewmodel, bloom, god rays, grade, plus the shadow passes).
+    if (q.get('shotStats')) {
+      const r = api.renderer;
+      const frames = Number(q.get('shotStats'));
+      r.info.autoReset = false;
+      const times = [];
+      for (let i = 0; i < frames; i++) {
+        r.info.reset();
+        const t0 = performance.now();
+        await api.step(1 / 30, true);
+        times.push(performance.now() - t0);
+      }
+      const avg = times.reduce((a, b) => a + b, 0) / times.length;
+      const sorted = times.slice().sort((a, b) => a - b);
+      const stats = r.info;
+      await post('/__info', `draw calls ${stats.render.calls} | triangles ${(stats.render.triangles / 1e3).toFixed(0)}k`
+        + ` | programs ${stats.programs.length} | geometries ${stats.memory.geometries} | textures ${stats.memory.textures}`
+        + ` | frame cpu avg ${avg.toFixed(1)} ms, p95 ${sorted[Math.floor(sorted.length * 0.95)].toFixed(1)} ms`
+        + ` | zombies ${api.zombies.list.length}, rain ${w.rain.toFixed(2)}`);
+      r.info.autoReset = true;
+      await post('/__done', 'done');
+      return;
+    }
+
     if (!q.get('shotCompare')) {
       await api.step(1 / 30, true);
       const A = snap(); // the reference frame every ablation below diffs against
