@@ -37,6 +37,18 @@
     if (api.director.state !== 'playing') api.unpause();
     if (api.director.state !== 'playing') { await fail(new Error('never reached the playing state')); return; }
 
+    // --set key=value (repeatable): flip any setting for the shot, so the
+    // cost of a subsystem can be measured by turning it off (--set
+    // shadows=0 --set ssao=false --set grass=0).
+    for (const pair of (q.get('shotSet') || '').split(';').filter(Boolean)) {
+      const [key, raw] = pair.split('=');
+      let value = raw;
+      if (raw === 'true') value = true;
+      else if (raw === 'false') value = false;
+      else if (raw !== '' && !Number.isNaN(Number(raw))) value = Number(raw);
+      api.settings.set(key, value);
+    }
+
     const w = api.world;
     w.freezeTime = true;
     if (q.has('shotT')) w.timeOfDay = Number(q.get('shotT'));
@@ -113,20 +125,33 @@
       const r = api.renderer;
       const frames = Number(q.get('shotStats'));
       r.info.autoReset = false;
-      const times = [];
+      const times = [], calls = [], tris = [];
+      let shadowRenders = 0;
+      const sm = api.renderer.shadowMap;
+      const origShadowRender = sm.render.bind(sm);
+      sm.render = (lights, scene, cam) => { shadowRenders++; return origShadowRender(lights, scene, cam); };
       for (let i = 0; i < frames; i++) {
         r.info.reset();
         const t0 = performance.now();
         await api.step(1 / 30, true);
         times.push(performance.now() - t0);
+        calls.push(r.info.render.calls);
+        tris.push(r.info.render.triangles);
       }
       const avg = times.reduce((a, b) => a + b, 0) / times.length;
       const sorted = times.slice().sort((a, b) => a - b);
+      const cSorted = calls.slice().sort((a, b) => a - b);
+      const tSorted = tris.slice().sort((a, b) => a - b);
       const stats = r.info;
-      await post('/__info', `draw calls ${stats.render.calls} | triangles ${(stats.render.triangles / 1e3).toFixed(0)}k`
+      await post('/__info', `draw calls ${stats.render.calls} (min ${cSorted[0]}, max ${cSorted[cSorted.length - 1]})`
+        + ` | triangles ${(stats.render.triangles / 1e3).toFixed(0)}k (min ${(tSorted[0] / 1e3).toFixed(0)}k, max ${(tSorted[tSorted.length - 1] / 1e3).toFixed(0)}k)`
         + ` | programs ${stats.programs.length} | geometries ${stats.memory.geometries} | textures ${stats.memory.textures}`
         + ` | frame cpu avg ${avg.toFixed(1)} ms, p95 ${sorted[Math.floor(sorted.length * 0.95)].toFixed(1)} ms`
         + ` | zombies ${api.zombies.list.length}, rain ${w.rain.toFixed(2)}`);
+      await post('/__info', `shadow: cast=${api.world.sun.castShadow} autoUpdate=${api.world.sun.shadow.autoUpdate}`
+        + ` movingCasters=${w.movingCasters} frames=${w.shadowFrames} sunIntensity=${api.world.sun.intensity.toFixed(2)}`
+        + ` shadowMapRenders=${shadowRenders} of ${frames} frames`
+        + ` map=${!!api.world.sun.shadow.map} mapSize=${api.world.sun.shadow.mapSize.x}`);
       r.info.autoReset = true;
       await post('/__done', 'done');
       return;

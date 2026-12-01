@@ -763,6 +763,9 @@ function frame(realDt, render = true, elapsed = realDt) {
   game.useHeld = canAct() && (inputMode === 'mouse' ? keys.has('KeyE') || keys.has('KeyF')
     : touchMode ? touch.held.has('use') : !!padMotion?.use);
   if (!waiting) game.update(dt, paused && !net.connected ? 0 : elapsed);
+  // Zombies are the only casters that can move between frames; tell the world
+  // so it knows whether the shadow maps have to be re-rendered this frame.
+  world.noteMovingCasters(zombies.list.length > 0);
   weapons.setLighting({
     sunDir: world.sun.position.clone().sub(world.sunTarget.position).normalize(),
     sunColor: world.sun.color,

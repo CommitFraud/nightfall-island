@@ -183,6 +183,10 @@ export class World {
     this.rain = 0;          // 0..1 live intensity
     this.wet = 0;           // ground wetness: saturates with rain, dries slowly
     this.shelter = 0;       // 1 when a floor slab is overhead (indoors)
+    // Shadow map bookkeeping (see noteMovingCasters / update).
+    this.movingCasters = false;
+    this.shadowSig = '';
+    this.shadowFrames = 0;
     this.squalls = [];
     {
       const wx = mulberry32(this.seed ^ 0x51ec7b);
@@ -265,6 +269,17 @@ export class World {
       m.roughness = m.userData.dryRough * (1 - 0.55 * w);
       m.envMapIntensity = m.userData.dryEnv * (1 + 1.6 * w);
     }
+  }
+
+  // Shadow map refresh policy lives here because the shadow pass is the most
+  // expensive thing in the frame: a complete second render of every caster.
+  // The lights follow the player, and the only casters that can move between
+  // frames are the zombies (see noteMovingCasters), so a still player on a
+  // clear field pays for zero shadow passes. Snap is coarse enough that the
+  // shadow texels never crawl while a refresh is actually needed, and the
+  // periodic refresh covers things like window boards being torn out.
+  noteMovingCasters(any) {
+    this.movingCasters = !!any;
   }
 
   // Terrain layer weights [grass, sand, rock, snow] (shared by mesh + grass field).
@@ -867,6 +882,10 @@ export class World {
         L.shadow.map.dispose();
         L.shadow.map = null;
       }
+      // Refresh policy is driven from World.update (see noteMovingCasters),
+      // so changing quality has to ask for the first map explicitly.
+      L.shadow.autoUpdate = false;
+      L.shadow.needsUpdate = true;
     }
   }
 
@@ -996,7 +1015,7 @@ export class World {
     const lowSun = smoothstep(0.0, 0.45, elev);
     this.sun.color.copy(SUN_LOW).lerp(SUN_HIGH, lowSun);
     this.sun.intensity = 2.6 * smoothstep(-0.05, 0.12, elev);
-    this.sun.shadow.autoUpdate = this.sun.intensity > 0.01;
+    this._sunLit = this.sun.intensity > 0.01; // shadow maps only refresh for lit suns
     // Nights stay dark but readable: a cool ambient floor so silhouettes and
     // movement are visible away from the torches.
     this.hemi.intensity = (this.weather === 1 ? 0.31 : 0.24) + 0.18 * day;
@@ -1066,7 +1085,21 @@ export class World {
     this.moonDisc.lookAt(camera.position);
     this.moonDisc.visible = moonElev > -0.1;
     this.moonLight.intensity = 0.62 * (1 - day) * smoothstep(-0.05, 0.15, moonElev);
-    this.moonLight.shadow.autoUpdate = this.moonLight.intensity > 0.01;
+    this._moonLit = this.moonLight.intensity > 0.01;
+    // Both light positions are known now: refresh the shadow maps only when
+    // something that casts could have moved. Positions are snapped to 0.5 m
+    // so walking in place, or drifting a centimetre, is not a refresh.
+    {
+      const snap = (v) => Math.round(v / 0.5);
+      const sig = `${snap(this.sun.position.x)},${snap(this.sun.position.y)},${snap(this.sun.position.z)},`
+        + `${snap(this.sunTarget.position.x)},${snap(this.sunTarget.position.z)},`
+        + `${snap(this.moonLight.position.x)},${snap(this.moonLight.position.y)},${snap(this.moonLight.position.z)}`;
+      this.shadowFrames++;
+      const stale = sig !== this.shadowSig || this.movingCasters || this.shadowFrames % 45 === 0;
+      this.shadowSig = sig;
+      this.sun.shadow.needsUpdate = this._sunLit && stale;
+      this.moonLight.shadow.needsUpdate = this._moonLit && stale;
+    }
     su.uMoonDir.value.copy(moonDir);
     su.uMoonVis.value = 1 - day;
 
