@@ -10,13 +10,18 @@ import { mergeGeometries } from './three-BufferGeometryUtils.js';
 import { tfbm, makeWorley, hash, heightToNormals, dataTex } from './textures.js';
 
 // --- texture kit ---------------------------------------------------------------
-function makeSet(N, fn, normalStrength) {
+// withMetal adds a fourth channel to fn's return: how conductive the surface
+// is, so a parkerized or blued finish can show bare metal exactly where the
+// wear map says the coating is thin.
+function makeSet(N, fn, normalStrength, withMetal = false) {
   const rgba = new Uint8Array(N * N * 4);
   const rough = new Uint8Array(N * N * 4);
+  const metal = withMetal ? new Uint8Array(N * N * 4) : null;
   const height = new Float32Array(N * N);
   for (let y = 0; y < N; y++) {
     for (let x = 0; x < N; x++) {
-      const [c, h, r] = fn(x / N, y / N, x, y);
+      const out = fn(x / N, y / N, x, y);
+      const [c, h, r] = out;
       const i = (y * N + x) * 4;
       rgba[i] = Math.min(255, c[0] * 255);
       rgba[i + 1] = Math.min(255, c[1] * 255);
@@ -25,14 +30,21 @@ function makeSet(N, fn, normalStrength) {
       const rv = Math.max(0, Math.min(255, r * 255));
       rough[i] = rough[i + 1] = rough[i + 2] = rv;
       rough[i + 3] = 255;
+      if (metal) {
+        const mv = Math.max(0, Math.min(255, out[3] * 255));
+        metal[i] = metal[i + 1] = metal[i + 2] = mv;
+        metal[i + 3] = 255;
+      }
       height[y * N + x] = h;
     }
   }
-  return {
+  const out = {
     map: dataTex(rgba, N, true),
     normalMap: dataTex(heightToNormals(height, N, normalStrength), N, false),
     roughnessMap: dataTex(rough, N, false)
   };
+  if (metal) out.metalnessMap = dataTex(metal, N, false);
+  return out;
 }
 
 let TEX = null;
@@ -57,8 +69,12 @@ function gunTextures() {
     const brush = hash(0, y, 202) * 0.5 + hash(1, y >> 1, 203) * 0.5;
     const sc = scratch[y * N + x];
     const c = 0.82 + n * 0.16 + brush * 0.05 + sc * 0.25;
-    return [[c, c, c * 1.02], brush * 0.35 + n * 0.3 - sc * 0.5, 0.42 + n * 0.18 - sc * 0.25 - brush * 0.05];
-  }, 1.2);
+    // Coating reads as an insulator where it is intact; the brushed high
+    // points and the scratches are worn through to the steel beneath.
+    const worn = Math.max(0, Math.min(1, sc * 1.2 + (brush - 0.4) * 0.9 + (n - 0.5) * 0.5 + 0.25));
+    return [[c, c, c * 1.02], brush * 0.35 + n * 0.3 - sc * 0.5,
+      0.42 + n * 0.18 - sc * 0.25 - brush * 0.05, worn];
+  }, 1.2, true);
   // Stippled polymer: dense little bumps.
   const w = makeWorley(28, 210);
   const stipple = makeSet(N, (u, v) => {
@@ -119,12 +135,15 @@ let MATS = null;
 export function gunMaterials() {
   if (MATS) return MATS;
   const T = gunTextures();
-  const std = (o, t, ns = 0.5) => new THREE.MeshStandardMaterial({
-    ...o, ...(t ? { map: t.map, normalMap: t.normalMap, roughnessMap: t.roughnessMap, normalScale: new THREE.Vector2(ns, ns) } : {})
-  });
-  const phys = (o, t, ns = 0.5) => new THREE.MeshPhysicalMaterial({
-    ...o, ...(t ? { map: t.map, normalMap: t.normalMap, roughnessMap: t.roughnessMap, normalScale: new THREE.Vector2(ns, ns) } : {})
-  });
+  // The metal set carries a metalness map; other sets do not, and three warns
+  // on an undefined material parameter, so the spread is built per set.
+  const maps = (t, ns) => t ? {
+    map: t.map, normalMap: t.normalMap, roughnessMap: t.roughnessMap,
+    normalScale: new THREE.Vector2(ns, ns),
+    ...(t.metalnessMap ? { metalnessMap: t.metalnessMap } : {})
+  } : {};
+  const std = (o, t, ns = 0.5) => new THREE.MeshStandardMaterial({ ...o, ...maps(t, ns) });
+  const phys = (o, t, ns = 0.5) => new THREE.MeshPhysicalMaterial({ ...o, ...maps(t, ns) });
   MATS = {
     black: std({ color: 0x2c2c2d, metalness: 0.8, roughness: 1, envMapIntensity: 0.75 }, T.metal, 0.35),
     parker: std({ color: 0x353536, metalness: 0.5, roughness: 1, envMapIntensity: 0.7 }, T.metal, 0.5),
