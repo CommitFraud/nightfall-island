@@ -157,6 +157,32 @@
       return;
     }
 
+    // --bench N: hammer the effects pool (blood, sparks, plasma, tracers, flash
+    // spheres) and time it, so allocation and shader-program churn shows up as
+    // a number instead of an invisible hitch.
+    if (q.get('shotBench')) {
+      const e = api.effects;
+      const V = api.THREE.Vector3;
+      const from = new V(0, 2, 8), to = new V(6, 2.4, 14), dir = new V(0, 1, 0);
+      const rounds = Number(q.get('shotBench'));
+      for (let warm = 0; warm < 5; warm++) { e.blood(from, dir, true); e.update(1 / 30); }
+      const t0 = performance.now();
+      for (let i = 0; i < rounds; i++) {
+        e.blood(from, dir, true);
+        e.dirt(from, dir);
+        e.sparks(from);
+        e.plasmaBurst(from, 3);
+        for (let k = 0; k < 6; k++) e.tracer(from, to, [2, 1.6, 0.8], 0.02);
+        e.update(1 / 30);
+      }
+      const ms = performance.now() - t0;
+      await post('/__info', `effects barrage: ${rounds} rounds in ${ms.toFixed(1)} ms `
+        + `(${(ms / rounds).toFixed(2)} ms/round) | programs ${api.renderer.info.programs.length}`
+        + ` | flash meshes ${e.group.children.filter((c) => c.isMesh && c.geometry === e.flashGeo).length}`);
+      await post('/__done', 'done');
+      return;
+    }
+
     if (!q.get('shotCompare')) {
       await api.step(1 / 30, true);
       const A = snap(); // the reference frame every ablation below diffs against
