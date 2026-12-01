@@ -117,8 +117,63 @@ export function dataTex(data, N, srgb) {
   return t;
 }
 
+// Roughness maps live at half the colour resolution: they carry grain and wear
+// rather than crisp detail, and three samples them through the same UVs.
+// Roughness is derived from the height field (raised fibres wear smooth or
+// stand gritty) plus the colour luminance (damp/darker patches read glossier).
+function packRough(height, rgba, N, M, base, spread, lumSpread) {
+  const data = new Uint8Array(M * M * 4);
+  const step = N / M;
+  for (let y = 0; y < M; y++) {
+    for (let x = 0; x < M; x++) {
+      const s = Math.floor(y * step) * N + Math.floor(x * step);
+      const h = height[s];
+      const p4 = s * 4;
+      const lum = (rgba[p4] + rgba[p4 + 1] + rgba[p4 + 2]) / (3 * 255);
+      const v = (clamp01(base + (h - 0.5) * spread + (lum - 0.5) * lumSpread) * 255) | 0;
+      const p = (y * M + x) * 4;
+      // three reads the green channel; keep all three identical so the map
+      // also works as a plain scalar lookup for custom shaders.
+      data[p] = data[p + 1] = data[p + 2] = v;
+      data[p + 3] = 255;
+    }
+  }
+  return data;
+}
+
+// Ambient occlusion from the same height field: a pixel lower than the local
+// average sits in a groove, so it is shaded. Averaging over a small window
+// keeps this a cavity term rather than a copy of the height map.
+function packAO(N, height, M, strength) {
+  const data = new Uint8Array(M * M * 4);
+  const step = N / M;
+  for (let y = 0; y < M; y++) {
+    for (let x = 0; x < M; x++) {
+      const sx = Math.floor(x * step);
+      const sy = Math.floor(y * step);
+      let sum = 0;
+      for (let j = -2; j <= 2; j++) {
+        for (let i = -2; i <= 2; i++) {
+          sum += height[((sy + j + N) % N) * N + ((sx + i + N) % N)];
+        }
+      }
+      const avg = sum / 25;
+      // depth below the local mean, clamped to a 0.35 m equivalent groove
+      const dip = clamp01((avg - height[sy * N + sx]) / 0.35);
+      const ao = clamp01(1 - dip * strength);
+      const p = (y * M + x) * 4;
+      data[p] = data[p + 1] = data[p + 2] = (ao * 255) | 0;
+      data[p + 3] = 255;
+    }
+  }
+  return data;
+}
+
 // fn(u, v) -> [r, g, b, h] with all channels 0..1 (rgb in sRGB).
-export function build(N, fn, normalStrength, overlay) {
+// opts.rough = [base, heightSpread, luminanceSpread] and opts.ao = cavity
+// strength drive the extra maps; the height field that already feeds the
+// normal map feeds both of them, so every material stays consistent.
+export function build(N, fn, normalStrength, overlay, opts = {}) {
   const rgba = new Uint8Array(N * N * 4);
   const height = new Float32Array(N * N);
   for (let y = 0; y < N; y++) {
@@ -135,10 +190,21 @@ export function build(N, fn, normalStrength, overlay) {
     }
   }
   if (overlay) overlay(rgba, height, N);
-  return {
+  const out = {
     map: dataTex(rgba, N, true),
-    normalMap: dataTex(heightToNormals(height, N, normalStrength), N, false)
+    normalMap: dataTex(heightToNormals(height, N, normalStrength), N, false),
+    height
   };
+  if (opts.rough) {
+    const [base, spread, lum = 0] = opts.rough;
+    const M = N >= 512 ? N / 2 : N;
+    out.roughnessMap = dataTex(packRough(height, rgba, N, M, base, spread, lum), M, false);
+  }
+  if (opts.ao) {
+    const M = N >= 512 ? N / 2 : N;
+    out.aoMap = dataTex(packAO(N, height, M, opts.ao), M, false);
+  }
+  return out;
 }
 
 // Draws tiny tileable strokes into the pixel buffer (used for grass blades,
@@ -192,7 +258,7 @@ function grass(N) {
     for (let s = 0; s < N * N * 0.002; s++) {
       stamp(rgba, height, N, rnd() * N, rnd() * N, 1.2, [0.62, 0.58, 0.32], 0.6, 4, rnd() * Math.PI);
     }
-  });
+  }, { rough: [0.84, 0.10, -0.10], ao: 0.35 }); // bare earth reads smoother than blades
 }
 
 function sand(N) {
@@ -203,7 +269,7 @@ function sand(N) {
     const h = ripple * 0.45 + n * 0.35 + grain * 0.2;
     const t = 0.82 + n * 0.12 + grain * 0.08 - (1 - ripple) * 0.05;
     return [0.84 * t, 0.75 * t, 0.56 * t, h];
-  }, 2.5);
+  }, 2.5, null, { rough: [0.92, 0.10, -0.14], ao: 0.3 }); // damp ripples go glossy
 }
 
 function rock(N) {
@@ -219,7 +285,7 @@ function rock(N) {
     const dark = 0.55 + crack * 0.45;
     const warm = tfbm(u, v, 2, 2, 34);
     return [t * dark * (1.02 + warm * 0.08), t * dark, t * dark * (0.96 - warm * 0.06), h];
-  }, 6);
+  }, 6, null, { rough: [0.66, -0.34, -0.08], ao: 0.95 }); // worn faces polish, cracks stay gritty
 }
 
 function snow(N) {
@@ -228,7 +294,7 @@ function snow(N) {
     const sparkle = hash(Math.floor(u * N), Math.floor(v * N), 42) > 0.996 ? 0.08 : 0;
     const t = 0.88 + n * 0.1 + sparkle;
     return [t * 0.95, t * 0.97, t * 1.0, n];
-  }, 2);
+  }, 2, null, { rough: [0.88, -0.10, -0.05], ao: 0.25 }); // packed snow scints, sparkles reflect
 }
 
 function bark(N) {
@@ -242,7 +308,7 @@ function bark(N) {
     const h = groove * 0.7 + fib * 0.3;
     const t = 0.25 + groove * 0.2 + n * 0.12;
     return [t * 1.05, t * 0.78, t * 0.55, h];
-  }, 5);
+  }, 5, null, { rough: [0.86, -0.20, -0.06], ao: 1.0 }); // furrows shade hard, ridges catch light
 }
 
 function leaves(N) {
@@ -256,7 +322,7 @@ function leaves(N) {
       const c = [0.35 + t * 0.35, 0.55 + t * 0.35, 0.22 + t * 0.2];
       stamp(rgba, height, N, rnd() * N, rnd() * N, 3 + rnd() * 3, c, 0.3 + t * 0.5, 1.8, rnd() * Math.PI);
     }
-  });
+  }, { rough: [0.80, -0.14, -0.06], ao: 0.35 });
 }
 
 function pineNeedles(N) {
@@ -270,7 +336,7 @@ function pineNeedles(N) {
       const c = [0.25 + t * 0.25, 0.42 + t * 0.3, 0.3 + t * 0.15];
       stamp(rgba, height, N, rnd() * N, rnd() * N, 2.5 + rnd() * 2, c, 0.3 + t * 0.5, 5, Math.PI * 0.5 + (rnd() - 0.5) * 0.8);
     }
-  });
+  }, { rough: [0.84, -0.12, -0.05], ao: 0.45 }); // needle clusters shade between sprays
 }
 
 function water(N) {
@@ -306,7 +372,7 @@ function skin(N) {
     r *= 1 - vein * 0.35; g *= 1 - vein * 0.45; b *= 1 - vein * 0.3;
     r = mix(r, 0.35, blot); g = mix(g, 0.07, blot); b = mix(b, 0.06, blot);
     return [r, g, b, n * 0.7 + vein * 0.2];
-  }, 3);
+  }, 3, null, { rough: [0.62, -0.12, -0.16], ao: 0.5 }); // veins rise slick, blotches matte
 }
 
 // Grimy fabric weave (tinted per zombie by the material colour).
@@ -319,7 +385,7 @@ function cloth(N) {
     let t = 0.7 + weave * 0.12 - dirt * 0.35;
     if (tear) t *= 0.35;
     return [t * (1 + blood * 0.5), t * (1 - blood * 0.7), t * (1 - blood * 0.7), weave * 0.4 + (1 - tear) * 0.4];
-  }, 2.5);
+  }, 2.5, null, { rough: [0.94, -0.10, -0.14], ao: 0.7 }); // weave threads cast into the cloth
 }
 
 // Weathered wooden planks.
@@ -336,7 +402,7 @@ function planks(N) {
     const shade = (0.51 + grain * 0.18 + (hash(plank, 0, 122) - 0.5) * 0.20 - split * 0.085 - knot * 0.14);
     const t = shade * (0.30 + edge * 0.70);
     return [t, t * 0.78, t * 0.58, edge * (0.48 + grain * 0.15 - split * 0.13)];
-  }, 3.5);
+  }, 3.5, null, { rough: [0.80, -0.24, -0.10], ao: 0.9 }); // worn plank faces polish, splits do not
 }
 
 function flagstones(N) {
@@ -349,7 +415,43 @@ function flagstones(N) {
     const damp = tfbm(u, v, 3, 3, 264);
     const t = mix(0.17 + grain * 0.12, tone, joint) * (0.84 + 0.16 * damp);
     return [t * 1.05, t, t * 0.89, 0.08 + joint * (0.48 + grain * 0.18)];
-  }, 3);
+  }, 3, null, { rough: [0.58, -0.38, -0.14], ao: 1.15 }); // joints hold grit and shadow hard
+}
+
+// Painted iron: cold-rolled dents and scratches under a coat that has worn
+// through to bare metal on the edges. This is the one surface family where a
+// metalness map earns its place: paint is an insulator, the scuffed high
+// points are conductive, so the metal content follows the height.
+function metal(N) {
+  return build(N, (u, v) => {
+    const n = tfbm(u, v, 5, 5, 141);
+    const scratch = Math.pow(sm(clamp01(1 - Math.abs(tfbm(u * 0.35, v * 3.2, 14, 2, 142, 0.62) - 0.5) * 26)), 3);
+    const dent = Math.pow(clamp01(tfbm(u, v, 3, 3, 143) - 0.42), 2);
+    const h = 0.5 + (n - 0.5) * 0.35 + dent * 0.3 - scratch * 0.45;
+    // bare metal where the surface is high (worn edges), paint elsewhere
+    const worn = clamp01((h - 0.52) * 3.2 + scratch * 1.4);
+    const base = 0.30 + n * 0.10;
+    const bare = 0.52 + n * 0.16;
+    const t = mix(base, bare, worn);
+    return [t * 0.95, t * 0.98, t, h];
+  }, 2.2, null, { rough: [0.72, -0.42, -0.10], ao: 0.6 });
+}
+
+// Metal content map for the same field: paint reads as an insulator, the scuffed
+// high points as conductive. Kept at half resolution like the roughness maps.
+function metalnessFrom(height, N, M) {
+  const data = new Uint8Array(M * M * 4);
+  const step = N / M;
+  for (let y = 0; y < M; y++) {
+    for (let x = 0; x < M; x++) {
+      const h = height[Math.floor(y * step) * N + Math.floor(x * step)];
+      const v = (clamp01((h - 0.5) * 2.6 + 0.18) * 255) | 0;
+      const p = (y * M + x) * 4;
+      data[p] = data[p + 1] = data[p + 2] = v;
+      data[p + 3] = 255;
+    }
+  }
+  return data;
 }
 
 // Generates every texture once; called by World.build().
@@ -370,10 +472,22 @@ export function createTextures(renderer) {
     planks: planks(512),
     flagstones: flagstones(512)
   };
-  tex.all = Object.values(tex).flatMap((m) => [m.map, m.normalMap]);
+  // Painted iron for the gate hardware, nails and building metal. Its metalness
+  // map is derived from the same height field that drives the normal map, so
+  // worn edges go conductive exactly where the geometry says they are worn.
+  const ironSet = metal(256);
+  const im = 128;
+  ironSet.metalnessMap = dataTex(metalnessFrom(ironSet.height, 256, im), im, false);
+  tex.metal = ironSet;
+
+  // This three build picks the AO UV set from aoMap.channel, and DataTexture
+  // defaults to channel 0, so the maps sample the primary uv like the colour
+  // map does - no second UV attribute has to be added to the geometry.
+  tex.all = Object.values(tex).flatMap((m) => [m.map, m.normalMap, m.roughnessMap, m.aoMap, m.metalnessMap]);
   tex.setAnisotropy = (a) => {
     const max = renderer.capabilities.getMaxAnisotropy();
     for (const t of tex.all) {
+      if (!t) continue;
       t.anisotropy = Math.max(1, Math.min(a, max));
       t.needsUpdate = true;
     }

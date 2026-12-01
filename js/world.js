@@ -514,18 +514,25 @@ export class World {
     const r = this.rand;
     const shared = this.shared;
     this.trunkMat = new THREE.MeshStandardMaterial({
-      map: tex.bark.map, normalMap: tex.bark.normalMap, vertexColors: true, roughness: 0.95
+      map: tex.bark.map, normalMap: tex.bark.normalMap,
+      roughnessMap: tex.bark.roughnessMap, aoMap: tex.bark.aoMap, aoMapIntensity: 0.75,
+      vertexColors: true, roughness: 0.95
     });
     this.leafMat = addWind(new THREE.MeshStandardMaterial({
       map: tex.leaves.map, normalMap: tex.leaves.normalMap, normalScale: new THREE.Vector2(0.8, 0.8),
+      roughnessMap: tex.leaves.roughnessMap, aoMap: tex.leaves.aoMap, aoMapIntensity: 0.6,
       vertexColors: true, roughness: 0.82
     }), shared, { amp: 0.035, pivot: 2.0, key: 'leaf-wind' });
     this.pineMat = addWind(new THREE.MeshStandardMaterial({
-      map: tex.pine.map, normalMap: tex.pine.normalMap, vertexColors: true, roughness: 0.88,
+      map: tex.pine.map, normalMap: tex.pine.normalMap,
+      roughnessMap: tex.pine.roughnessMap, aoMap: tex.pine.aoMap, aoMapIntensity: 0.7,
+      vertexColors: true, roughness: 0.88,
       side: THREE.DoubleSide
     }), shared, { amp: 0.018, pivot: 2.5, freq: 1.1, key: 'pine-wind' });
     this.bushMat = addWind(new THREE.MeshStandardMaterial({
-      map: tex.leaves.map, normalMap: tex.leaves.normalMap, vertexColors: true, roughness: 0.85
+      map: tex.leaves.map, normalMap: tex.leaves.normalMap,
+      roughnessMap: tex.leaves.roughnessMap, aoMap: tex.leaves.aoMap, aoMapIntensity: 0.6,
+      vertexColors: true, roughness: 0.85
     }), shared, { amp: 0.06, pivot: 0.2, freq: 1.7, key: 'bush-wind' });
     // inner canopy masses sit in shadow behind the leaf cards
     this.leafMat.color.setRGB(0.55, 0.6, 0.5);

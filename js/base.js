@@ -58,12 +58,24 @@ export class Base {
 
     const bark = new THREE.MeshStandardMaterial({
       // the bark/plank textures are dark; lift the base colour to weathered timber
-      map: tex.bark.map, normalMap: tex.bark.normalMap, color: new THREE.Color(0xb3a796).multiplyScalar(1.55), roughness: 0.92
+      map: tex.bark.map, normalMap: tex.bark.normalMap,
+      roughnessMap: tex.bark.roughnessMap, aoMap: tex.bark.aoMap, aoMapIntensity: 0.8,
+      color: new THREE.Color(0xb3a796).multiplyScalar(1.55), roughness: 0.92
     });
     const wood = new THREE.MeshStandardMaterial({
-      map: tex.planks.map, normalMap: tex.planks.normalMap, color: new THREE.Color(0xd2bb9c).multiplyScalar(1.7), roughness: 0.85
+      map: tex.planks.map, normalMap: tex.planks.normalMap,
+      roughnessMap: tex.planks.roughnessMap, aoMap: tex.planks.aoMap, aoMapIntensity: 0.85,
+      color: new THREE.Color(0xd2bb9c).multiplyScalar(1.7), roughness: 0.85
     });
-    const iron = new THREE.MeshStandardMaterial({ color: 0x2b2a28, metalness: 0.75, roughness: 0.5 });
+    // Painted iron: the metal set's metalness map makes worn scratches conductive
+    // while the surrounding paint stays an insulator, so gate hardware picks
+    // up the sky rather than reading as flat grey plastic.
+    const iron = new THREE.MeshStandardMaterial({
+      map: tex.metal.map, normalMap: tex.metal.normalMap,
+      roughnessMap: tex.metal.roughnessMap, metalnessMap: tex.metal.metalnessMap,
+      aoMap: tex.metal.aoMap, aoMapIntensity: 0.6,
+      color: 0x8d9296, metalness: 0.75, roughness: 0.5
+    });
     this.mats = { bark, wood, iron };
 
     this.buildPalisade();

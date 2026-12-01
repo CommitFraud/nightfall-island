@@ -82,8 +82,8 @@ for (let i = 0; i < 128; i++) {
   check(signature() === first, `Seed ${seed}: replay produces the same map`);
 
   if (i % 8 !== 0) continue;
-  const surface = { map: null, normalMap: null };
-  const tex = { planks: surface, rock: surface, flagstones: surface };
+  const surface = { map: null, normalMap: null, roughnessMap: null, aoMap: null, metalnessMap: null };
+  const tex = { planks: surface, rock: surface, flagstones: surface, metal: surface };
   world.buildGrid();
   const structures = new Buildings(new THREE.Scene(), world, tex);
   for (const loft of structures.lofts) {

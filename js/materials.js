@@ -11,6 +11,9 @@ export function createTerrainMaterial(tex, waterLevel) {
     tRock: { value: tex.rock.map }, tRockN: { value: tex.rock.normalMap },
     tSnow: { value: tex.snow.map }, tSnowN: { value: tex.snow.normalMap },
     tPaving: { value: tex.flagstones.map }, tPavingN: { value: tex.flagstones.normalMap },
+    // Cavity shading only: the AO maps are half-resolution versions of the
+    // same height fields, so they cost one sample each and no new UV work.
+    tPavingAO: { value: tex.flagstones.aoMap }, tRockAO: { value: tex.rock.aoMap },
     uWater: { value: waterLevel },
     uNormalStrength: { value: 1.0 },
     // 0..1 ground wetness, driven from World.wet (js/world.js).
@@ -40,6 +43,7 @@ export function createTerrainMaterial(tex, waterLevel) {
       .replace('#include <common>', `#include <common>
         uniform sampler2D tGrass, tGrassN, tSand, tSandN, tRock, tRockN, tSnow, tSnowN;
         uniform sampler2D tPaving, tPavingN;
+        uniform sampler2D tPavingAO, tRockAO;
         varying float vPaving;
         uniform float uWater;
         uniform float uRain;
@@ -90,15 +94,37 @@ export function createTerrainMaterial(tex, waterLevel) {
         // Wet sand just above the waterline.
         float wet = 1.0 - smoothstep(uWater - 0.2, uWater + 0.7, vTPos.y);
         albedo *= mix(1.0, 0.62, wet);
-        float tRough = 0.93 * w.x + 0.96 * w.y + 0.82 * w.z + 0.5 * w.w;
+        // Roughness follows the surface height inside each layer: raised
+        // fibres and loose grit stay matte, worn-down stone and packed
+        // earth catch more of the sky. Costs no extra samples - the layer
+        // alphas already carry height.
+        float hAvg = cG.a * w.x + cS.a * w.y + cR.a * w.z + cN.a * w.w;
+        float tRough = (0.93 * w.x + 0.96 * w.y + 0.82 * w.z + 0.5 * w.w)
+                     * (1.06 - (hAvg - 0.5) * 0.5);
         tRough = mix(tRough, 0.35, wet);
+        // Cavities in the rock layer shade the ground between outcrops. Uses
+        // the same triplanar blend as the rock colour above, so cliffs do not
+        // get a flat xz shadow sliding across their faces.
+        float tAO = texture2D(tRockAO, vTPos.zy * rs).r * bw.x
+                  + texture2D(tRockAO, vTPos.xz * rs).r * bw.y
+                  + texture2D(tRockAO, vTPos.xy * rs).r * bw.z;
+        albedo *= mix(1.0, tAO, w.z * 0.7);
         if (vPaving > 0.01) {
           vec2 tile = pxz * 0.33;
           vec4 stone = texture2D(tPaving, tile);
-          float path = smoothstep(0.04, 0.96, vPaving + (stone.a - 0.44) * 0.17);
-          vec2 nP = texture2D(tPavingN, tile).xy * 2.0 - 1.0;
-          albedo = mix(albedo, stone.rgb * 0.88, path);
-          tRough = mix(tRough, mix(0.69, 0.5, stone.a), path);
+          // Flagstone alpha is joint depth, so slide the lookup along the
+          // view ray: the sunken joints separate from the stone faces when
+          // the player looks down the path at a shallow angle.
+          vec3 viewDir = normalize(vTPos - cameraPosition);
+          vec2 pl = tile + viewDir.xz * (stone.a - 0.62) * 0.9;
+          vec4 stoneP = texture2D(tPaving, pl);
+          float path = smoothstep(0.04, 0.96, vPaving + (stoneP.a - 0.44) * 0.17);
+          vec2 nP = texture2D(tPavingN, pl).xy * 2.0 - 1.0;
+          // AO map gives the joints their shadow; the parallax put the depth
+          // there geometrically, this is what makes them read as dirt-filled.
+          float pAO = texture2D(tPavingAO, pl).r;
+          albedo = mix(albedo, stoneP.rgb * 0.88 * pAO, path);
+          tRough = mix(tRough, mix(0.69, 0.5, stoneP.a) * (1.25 - stoneP.a * 0.5), path);
           tDetailN = normalize(mix(tDetailN, tWN + vec3(nP.x, 0.0, nP.y) * uNormalStrength * 0.56, path));
         }
 
@@ -123,7 +149,11 @@ export function createTerrainMaterial(tex, waterLevel) {
 // --- rocks: world-space triplanar texturing (no UV stretching) -------------
 export function createRockMaterial(tex) {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, envMapIntensity: 0.45 });
-  const uniforms = { tRock: { value: tex.rock.map }, tRockN: { value: tex.rock.normalMap } };
+  const uniforms = {
+    tRock: { value: tex.rock.map }, tRockN: { value: tex.rock.normalMap },
+    // Same triplanar blend as the colour: cavities shade, worn faces polish.
+    tRockR: { value: tex.rock.roughnessMap }, tRockAO: { value: tex.rock.aoMap }
+  };
   mat.userData.uniforms = uniforms;
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -140,7 +170,7 @@ export function createRockMaterial(tex) {
         vRockNrm = normalize(mat3(modelMatrix) * rn);`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
-        uniform sampler2D tRock, tRockN;
+        uniform sampler2D tRock, tRockN, tRockR, tRockAO;
         varying vec3 vRockPos;
         varying vec3 vRockNrm;`)
       .replace('#include <map_fragment>', `
@@ -167,7 +197,20 @@ export function createRockMaterial(tex) {
         vec3 rDetailN = normalize(rN + (vec3(0.0, nx.y, nx.x) * rb.x + vec3(ny.x, 0.0, ny.y) * rb.y + vec3(nz.x, nz.y, 0.0) * rb.z) * 0.55);
       `)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-        normal = normalize((viewMatrix * vec4(rDetailN, 0.0)).xyz);`);
+        normal = normalize((viewMatrix * vec4(rDetailN, 0.0)).xyz);`)
+      // Roughness and cavity shading ride the same triplanar blend, so the
+      // crevices between outcrops read as damp grit while the worn crowns of
+      // the rocks catch a tighter specular.
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        float rRough = texture2D(tRockR, vRockPos.zy * rs).g * rb.x
+                     + texture2D(tRockR, vRockPos.xz * rs).g * rb.y
+                     + texture2D(tRockR, vRockPos.xy * rs).g * rb.z;
+        roughnessFactor = clamp(roughnessFactor * (0.55 + 0.75 * rRough), 0.04, 1.0);`)
+      .replace('#include <aomap_fragment>', `
+        float rAO = texture2D(tRockAO, vRockPos.zy * rs).r * rb.x
+                  + texture2D(tRockAO, vRockPos.xz * rs).r * rb.y
+                  + texture2D(tRockAO, vRockPos.xy * rs).r * rb.z;
+        reflectedLight.indirectDiffuse *= mix(1.0, rAO, 0.85);`);
   };
   mat.customProgramCacheKey = () => 'rock-triplanar-v1';
   mat.normalScale = new THREE.Vector2(1, 1); // kept so the 'detail' setting can scale it

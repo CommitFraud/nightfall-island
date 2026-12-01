@@ -54,15 +54,20 @@ export class ZombieManager {
     this.group = new THREE.Group();
     scene.add(this.group);
 
-    // Skin: slightly glossy, clammy. Clothes: soft fabric sheen.
+    // Skin: slightly glossy, clammy. The roughness map keeps sweat-slick raised
+    // skin and matte grime patches distinct; the AO map sinks the eye sockets,
+    // wrinkles and ribs that the normal map already suggests.
     const skinMat = (color) => new THREE.MeshPhysicalMaterial({
       color, map: tex.skin.map, normalMap: tex.skin.normalMap, normalScale: new THREE.Vector2(0.8, 0.8),
+      roughnessMap: tex.skin.roughnessMap, aoMap: tex.skin.aoMap, aoMapIntensity: 0.85,
       roughness: 0.62, metalness: 0, clearcoat: 0.18, clearcoatRoughness: 0.5
     });
     // The cloth texture averages ~0.3 in linear light, so the base colour is
     // boosted to keep the garment near its intended shade.
     const clothMat = (color) => new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(color).multiplyScalar(2.1), map: tex.cloth.map, normalMap: tex.cloth.normalMap, normalScale: new THREE.Vector2(1.6, 1.6),
+      // weave cavities shade, damp/blood-soaked patches go glossier
+      roughnessMap: tex.cloth.roughnessMap, aoMap: tex.cloth.aoMap, aoMapIntensity: 0.9,
       roughness: 0.97, metalness: 0, envMapIntensity: 0.6,
       sheen: 0.3, sheenRoughness: 0.8, sheenColor: new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.12)
     });

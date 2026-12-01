@@ -19,11 +19,21 @@ export class Buildings {
 
   constructor(scene, world, tex) {
     const wood = new THREE.MeshStandardMaterial({ map: tex.planks.map, normalMap: tex.planks.normalMap,
+      roughnessMap: tex.planks.roughnessMap, aoMap: tex.planks.aoMap, aoMapIntensity: 0.9,
       color: 0xf3e3cd, roughness: 0.84, normalScale: new THREE.Vector2(0.55, 0.55) });
-    const metal = new THREE.MeshStandardMaterial({ color: 0x505e61, roughness: 0.64, metalness: 0.28 });
+    // Roofing and hardware get the painted-metal set: dents read under the
+    // normal map, and the metalness map keeps the paint an insulator so only
+    // the worn high points reflect.
+    const metal = new THREE.MeshStandardMaterial({ map: tex.metal.map, normalMap: tex.metal.normalMap,
+      roughnessMap: tex.metal.roughnessMap, metalnessMap: tex.metal.metalnessMap,
+      aoMap: tex.metal.aoMap, aoMapIntensity: 0.7,
+      color: 0x8f9a9e, roughness: 0.64, metalness: 0.28 });
     const stone = new THREE.MeshStandardMaterial({ map: tex.flagstones.map, normalMap: tex.flagstones.normalMap,
+      roughnessMap: tex.flagstones.roughnessMap, aoMap: tex.flagstones.aoMap, aoMapIntensity: 1,
       color: 0xbdb6a5, roughness: 0.91 });
-    const iron = new THREE.MeshStandardMaterial({ color: 0x535352, metalness: 0.65, roughness: 0.58 });
+    const iron = new THREE.MeshStandardMaterial({ map: tex.metal.map, normalMap: tex.metal.normalMap,
+      roughnessMap: tex.metal.roughnessMap, metalnessMap: tex.metal.metalnessMap,
+      color: 0xa8aaad, metalness: 0.65, roughness: 0.58 });
     const seams = [];
     const roof = (x, y, z, width, depth) => {
       box(x, y, z, width, 0.18, depth, metal);
