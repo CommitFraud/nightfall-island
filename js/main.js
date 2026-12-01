@@ -684,6 +684,46 @@ const vmGround = new THREE.Color();
 const sunNDC = new THREE.Vector3();
 const sightOrigin = new THREE.Vector3();
 
+// --- shader warm-up -------------------------------------------------------
+// Building a shader program is synchronous and expensive: the old load path
+// paid for it the first time a zombie loped into view, the player raised a
+// weapon, or a squall started, which reads as a hitch mid-round. Everything
+// the round can show is compiled once here, while the loading screen is up.
+async function warmShaders() {
+  // compileAsync only walks *visible* objects, and the rain curtain, mist
+  // banks and torch flames all start invisible (day, clear sky), so borrow
+  // them for the compile and then hand them back.
+  const dormant = [world.rainFx.points, game.base?.mist?.[0]?.s, game.base?.torches?.[0]?.flame,
+    game.base?.torches?.[0]?.halo];
+  const was = dormant.map((o) => o?.visible);
+  const restore = () => dormant.forEach((o, i) => { if (o) o.visible = was[i]; });
+  dormant.forEach((o) => { if (o) o.visible = true; });
+  // No zombie exists yet, but their skins, garments, teeth and eye glows are
+  // shared material instances: hang one detached body in the scene purely so
+  // its programs get compiled now instead of on the first spawn.
+  let probe = null;
+  try {
+    probe = zombies.build(Math.random);
+    scene.add(probe.root);
+    await renderer.compileAsync(scene, camera);
+    scene.remove(probe.root);
+    probe = null;
+    await renderer.compileAsync(vmScene, vmCamera, scene); // the held weapon models
+    await renderer.compileAsync(effects.group, camera, scene);
+    restore();
+    // Post passes belong to no scene, so one real composite warms SSAO and its
+    // blur, bloom, god rays, output and the grade pass.
+    composer.render();
+  } catch (e) {
+    console.warn('Shader warm-up skipped:', e);
+    if (probe) scene.remove(probe.root);
+  } finally {
+    restore();
+  }
+}
+await warmShaders();
+await nextFrame(); // let the loading screen repaint before the menu opens
+
 openMenu();
 $('loading').classList.add('done');
 lobby.start();
