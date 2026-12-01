@@ -107,9 +107,13 @@ ssaoPass.kernelRadius = 8;
 ssaoPass.minDistance = 0.005;
 ssaoPass.maxDistance = 0.03;
 composer.addPass(ssaoPass);
-// Camera-mounted parts, effects and the sky don't belong in the AO pass.
+// Camera-mounted parts, effects and the sky don't belong in the AO pass, and
+// neither does the grass/flower field: re-drawing 200k wind-blown blades into
+// the normal+depth buffer costs 1.2M triangles per frame and only ever adds
+// speckle. The terrain under them still occludes normally.
 {
-  const hide = [player.lanternGroup, player.lanternBeam, world.skyDome, world.cloudPlane, world.stars, effects.group];
+  const hide = [player.lanternGroup, player.lanternBeam, world.skyDome, world.cloudPlane, world.stars,
+    effects.group, world.grass, world.flowerStems, world.flowerHeads];
   const ssaoRender = ssaoPass.render.bind(ssaoPass);
   ssaoPass.render = (...args) => {
     const states = hide.map((p) => p.visible);
