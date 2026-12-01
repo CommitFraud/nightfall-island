@@ -1,6 +1,6 @@
 {
-  "version": "1.11.8",
+  "version": "1.11.9",
   "url": "NightfallIsland.zip",
-  "sha256": "c601f1b6e7553d79944bfa00aedbff3d0ea8de9597362b06d8595cf1328d2647",
-  "notes": "Optimization pass: shadow maps refresh only when a caster moved, grass and flowers kept out of the SSAO buffer, effects pooled in typed arrays, shaders precompiled at load, zombie face detail LOD"
+  "sha256": "9557b89f1373f0e743262f35d3df7bdc5066d5c9f8779c1624cb74b4e19cafaa",
+  "notes": "Added derived roughness, cavity-AO and metalness maps to the procedural textures: timber, stone, iron hardware, skin and garments, plus parallaxed flagstone joints in the terrain shader"
 }
