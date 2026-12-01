@@ -1,6 +1,6 @@
 {
-  "version": "1.11.10",
+  "version": "1.11.11",
   "url": "NightfallIsland.zip",
-  "sha256": "3ce8edd7af9610bd3b34c27d2c184bf7188510a420f23043f728d3d934032bad",
-  "notes": "Worn metal on held weapons now carries a metalness map, so scratches read as bare steel"
+  "sha256": "bc3e0c9fb8c19d58a31406859a9ca0a086d6540788b97689cb2d93c6815a0bb4",
+  "notes": "Rain now fills hollows instead of wetting everything: undersides and roof-sheltered ground stay dry, rough surfaces darken without turning shiny"
 }
