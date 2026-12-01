@@ -115,6 +115,8 @@ def main():
                         help="no screenshot: time the effects pool under a barrage of bursts and tracers")
     parser.add_argument("--rain-ablate", action="store_true", help="hide the rain curtain and report what it covered")
     parser.add_argument("--wet-ablate", action="store_true", help="render one frame bone dry to measure the wet sheen")
+    parser.add_argument("--wet-probe", action="store_true",
+                        help="render one box dry and soaked, from above and below, and print face luminance")
     parser.add_argument("--crop", help="x,y,w,h of the frame to also save zoomed in")
     parser.add_argument("--zoom", type=int, default=3, help="integer zoom for --crop")
     parser.add_argument("--compare", action="store_true", help="AO now vs AO with sprites in the depth buffer")
@@ -146,6 +148,8 @@ def main():
         query["shotBench"] = str(args.bench)
     if args.set:
         query["shotSet"] = ";".join(args.set)
+    if getattr(args, "wet_probe", False):
+        query["shotWetProbe"] = "1"
     if getattr(args, "rain_ablate", False):
         query["shotRainAblate"] = "1"
     if getattr(args, "wet_ablate", False):

@@ -74,9 +74,152 @@
           'The rain curtain is drawn during a squall');
         check(w.wet > 0.2, 'The ground turns wet while it rains');
         const bark = base.mats.bark;
-        check(bark.userData.dryRough !== undefined && bark.roughness < bark.userData.dryRough - 0.1,
-          'Timber goes slick under rain');
+        // Wetness is a shader pass driven by one shared level uniform (see
+        // materials.installWetness), so the material keeps its dry roughness and
+        // the shader decides how slick it looks - which it can only do if it
+        // knows which way the surface faces and what the surface is made of.
+        check(bark.userData.wetPatched === true && w.wetU.value > 0.2,
+          'Timber gets the wetness pass under rain');
+        check(Math.abs(bark.roughness - bark.userData.dryRough) < 1e-6,
+          'The material keeps its dry roughness: wetness is computed in the shader');
         check(w.terrainMat.userData.uniforms.uRain.value > 0.2, 'The terrain shader gets the wetness term');
+        check(w.wetInstalled > 0, 'The wetness pass was installed on scene materials');
+        // Puddle basins and roof shelter are baked into one grid (see
+        // World.bakePuddles / bakeShelter): rain needs somewhere to stand in,
+        // and somewhere to be dry under.
+        {
+          let basins = 0, shaded = 0;
+          for (let i = 0; i < w.puddleData.length; i += 4) {
+            if (w.puddleData[i] > 40) basins++;
+            if (w.puddleData[i + 1] > 128) shaded++;
+          }
+          const cells = w.puddleGrid * w.puddleGrid;
+          check(basins > 400 && basins < cells * 0.5, 'The bake finds hollows, not the whole island');
+          // Roofs are a small share of a 400 m island: 66 slabs cover a few
+          // hundred of the 65,536 cells, which is what the bake reports.
+          check(shaded > 100 && shaded < cells * 0.2,
+            `Roof slabs mark ground out of the rain (slabs=${w.buildings.slabs.length} basins=${basins} shaded=${shaded})`);
+        }
+        // --- wetness shading probe -------------------------------------------
+        // Which way a surface faces, and how rough it is when dry, are only
+        // observable in pixels, so render one box into a private render target
+        // in a private scene: lit evenly from above and below, viewed from
+        // above and below, dry and soaked. A rail's underside that is lit just
+        // as well as its top must barely change under rain, its top has to
+        // darken, and a smooth surface has to keep its brightness where a rough
+        // one only soots - which is what "rougher surfaces stay less shiny"
+        // means in pixels.
+        {
+          const renderer = api.renderer;
+          const RT = api.world.envRT.constructor;
+          const target = new RT(64, 64);
+          const scene2 = new api.scene.constructor();
+          // Diagnostic: a known-colour background tells a broken readback apart
+          // from a black material.
+          scene2.background = new (api.scene.background.constructor)(1, 0, 0);
+          scene2.environment = api.world.envRT.texture;
+          const sunUp = new api.world.sun.constructor(0xffffff, 2.4);
+          sunUp.position.set(0, 4, 1);
+          const sunDown = new api.world.sun.constructor(0xffffff, 2.4);
+          sunDown.position.set(0, -4, -1);
+          const hemi = new api.world.hemi.constructor(0xffffff, 0x000000, 0.25);
+          scene2.add(sunUp, sunDown, hemi);
+          // Sit the probe on a grid cell the bake says is out of the rain-free
+          // air (shelter channel 0), so the roof mask cannot confuse the test.
+          let gx = 0, gz = 0;
+          for (let i = 0; i < w.puddleData.length; i += 4) {
+            if (w.puddleData[i + 1] === 0) {
+              const k = i / 4;
+              gx = ((k % w.puddleGrid + 0.5) / w.puddleGrid - 0.5) * 400;
+              gz = ((Math.floor(k / w.puddleGrid) + 0.5) / w.puddleGrid - 0.5) * 400;
+              break;
+            }
+          }
+          // A flat box with known faces: the top face points at the sky, the
+          // bottom face points at the ground, so one number per face per wet
+          // level isolates the mask from everything else.
+          let boxCtor = null;
+          api.scene.traverse((o) => { if (!boxCtor && o.isMesh && o.geometry?.type === 'BoxGeometry') boxCtor = o.geometry.constructor; });
+          const mesh = new (api.scene.children.find((c) => c.isMesh).constructor)(new boxCtor(1.6, 0.3, 1.6), api.director.base.mats.bark);
+          const cam = api.camera.clone();
+          cam.near = 0.05; cam.far = 50; cam.aspect = 1; cam.updateProjectionMatrix();
+          // uWetBase is captured when the pass is installed, so each test
+          // material has to carry its dry roughness before wetify.
+          const roughMat = new (api.director.base.mats.bark.constructor)(0xb3a796);
+          roughMat.roughness = 0.92;
+          w.wetify(roughMat);
+          const smoothMat = new (api.director.base.mats.bark.constructor)(0xb3a796);
+          smoothMat.roughness = 0.25;
+          w.wetify(smoothMat);
+          // Control render with an unpatched material: it separates a broken
+          // render target from a material that failed to shade.
+          const controlMat = new (api.director.base.mats.bark.constructor)(0xb3a796);
+          let __probeCalls = 0, __probeMean = 0;
+          const luminance = () => {
+            // The wetness mask reads a CPU-side up-vector uniform, so feed the
+            // probe camera's own view transform before each render.
+            const inv = new (cam.matrixWorld.constructor)().copy(cam.matrixWorld).invert();
+            w.wetSky.value.set(0, 1, 0).transformDirection(inv);
+            renderer.setRenderTarget(target);
+            renderer.render(scene2, cam);
+            __probeCalls = renderer.info.render.calls;
+            renderer.setRenderTarget(null);
+            const buf = new Uint8Array(64 * 64 * 4);
+            renderer.readRenderTargetPixels(target, 0, 0, 64, 64, buf);
+            let all = 0;
+            for (let p = 0; p < buf.length; p += 4) {
+              all += 0.299 * buf[p] + 0.587 * buf[p + 1] + 0.114 * buf[p + 2];
+            }
+            __probeMean = all / (64 * 64);
+            let sum = 0, n = 0;
+            for (let y = 28; y < 36; y++) {
+              for (let x = 28; x < 36; x++) {
+                const p = (y * 64 + x) * 4;
+                sum += 0.299 * buf[p] + 0.587 * buf[p + 1] + 0.114 * buf[p + 2];
+                n++;
+              }
+            }
+            return sum / n;
+          };
+          const level = w.wetU.value;
+          const wetOn = (v) => { w.wetU.value = v; w.terrainMat.userData.uniforms.uRain.value = v; };
+          mesh.position.set(gx, 0, gz);
+          mesh.scale.setScalar(0.6);
+          scene2.add(mesh);
+          mesh.material = controlMat;
+          cam.position.set(gx, 1.3, gz + 0.7);
+          cam.lookAt(gx, 0, gz);
+          cam.updateMatrixWorld(true);
+          wetOn(0); const control = luminance();
+          mesh.material = roughMat;
+          wetOn(0); const roughDry = luminance();
+          wetOn(1); const roughWet = luminance();
+          mesh.material = smoothMat;
+          wetOn(0); const smoothDry = luminance();
+          wetOn(1); const smoothWet = luminance();
+          // From below: the rough timber again, equally lit, facing the ground.
+          // Rain cannot land on it, so the two renders must be the same pixels.
+          mesh.material = roughMat;
+          cam.position.set(gx, -1.3, gz - 0.7);
+          cam.lookAt(gx, 0, gz);
+          cam.updateMatrixWorld(true);
+          wetOn(0); const underDry = luminance();
+          wetOn(1); const underWet = luminance();
+          wetOn(level);
+          scene2.remove(mesh);
+          target.dispose();
+          const rel = (dry, wet) => Math.abs((wet - dry) / dry);
+          check(Math.abs(underWet - underDry) < 3,
+            `Undersides stay dry under rain (that face moved ${Math.abs(underWet - underDry).toFixed(1)} of 255)`);
+          check(roughWet < roughDry * 0.8,
+            `Sky-facing timber darkens under rain (${roughDry.toFixed(1)} -> ${roughWet.toFixed(1)})`);
+          // The rough surface only soots under rain; the smooth one keeps its
+          // brightness because the water film on it mirrors the sky.
+          check(rel(smoothDry, smoothWet) < rel(roughDry, roughWet) * 0.7,
+            `Rough surfaces darken, smooth ones gain mirror (rough ${(rel(roughDry, roughWet) * 100).toFixed(0)}%, `
+            + `smooth ${(rel(smoothDry, smoothWet) * 100).toFixed(0)}%)`);
+          window.__wetProbe = { roughDry, roughWet, smoothDry, smoothWet, underDry, underWet };
+        }
         // Dry-down: with the schedule cleared and no storm floor, the curtain
         // must stop while the ground keeps a long wet tail.
         const soaked = w.wet;

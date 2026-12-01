@@ -130,6 +130,11 @@
       const sm = api.renderer.shadowMap;
       const origShadowRender = sm.render.bind(sm);
       sm.render = (lights, scene, cam) => { shadowRenders++; return origShadowRender(lights, scene, cam); };
+      // The PMREM environment refresh is a whole extra scene render, so count
+      // how many land inside the measured window before blaming the shaders.
+      let envRefreshes = 0;
+      const origEnv = api.world.updateEnvironment.bind(api.world);
+      api.world.updateEnvironment = () => { envRefreshes++; return origEnv(); };
       for (let i = 0; i < frames; i++) {
         r.info.reset();
         const t0 = performance.now();
@@ -149,7 +154,7 @@
         + ` | triangles ${(meanTris / 1e3).toFixed(0)}k (min ${(tSorted[0] / 1e3).toFixed(0)}k, max ${(tSorted[tSorted.length - 1] / 1e3).toFixed(0)}k)`
         + ` | programs ${stats.programs.length} | geometries ${stats.memory.geometries} | textures ${stats.memory.textures}`
         + ` | frame cpu avg ${avg.toFixed(1)} ms, p95 ${sorted[Math.floor(sorted.length * 0.95)].toFixed(1)} ms`
-        + ` | zombies ${api.zombies.list.length}, rain ${w.rain.toFixed(2)}`);
+        + ` | zombies ${api.zombies.list.length}, rain ${w.rain.toFixed(2)}, shadowPasses ${shadowRenders}, envRefreshes ${envRefreshes}`);
       {
         // Scene-graph cost per frame: how many objects walk updateMatrixWorld.
         let objects = 0, frozen = 0;
@@ -272,23 +277,125 @@
         await api.step(1 / 30, true);
         snap(); // glowing frame back for --crop
       }
+      // --wet-probe: render one box with a wetified material into a small
+      // target from above and below, dry and soaked, and print the face
+      // luminance. Undersides must barely move; smoother materials must react
+      // harder than rough ones.
+      if (q.get('shotWetProbe')) {
+        const r2 = api.renderer;
+        const target = new api.world.envRT.constructor(64, 64);
+        const scene2 = new api.scene.constructor();
+        scene2.environment = api.world.envRT.texture;
+        const sunUp = new api.world.sun.constructor(0xffffff, 2.4);
+        sunUp.position.set(0, 4, 1);
+        const sunDown = new api.world.sun.constructor(0xffffff, 2.4);
+        sunDown.position.set(0, -4, -1);
+        const hemi = new api.world.hemi.constructor(0xffffff, 0x000000, 0.25);
+        scene2.add(sunUp, sunDown, hemi);
+        let boxCtor = null;
+        api.scene.traverse((o) => {
+          if (!boxCtor && o.isMesh && o.geometry && o.geometry.type === 'BoxGeometry') boxCtor = o.geometry.constructor;
+        });
+        await info(`probe: boxCtor=${!!boxCtor} wetMats=${api.world.wetMats.length} patched=${api.world.wetInstalled}`);
+        // Two materials, wetified with their own dry roughness captured: a
+        // rough one and a smooth one. uWetBase is read at install time, so the
+        // value has to be set before wetify, not between renders.
+        const roughMat = new (api.director.base.mats.bark.constructor)(0xb3a796);
+        roughMat.roughness = 0.92;
+        api.world.wetify(roughMat);
+        const smoothMat = new (api.director.base.mats.bark.constructor)(0xb3a796);
+        smoothMat.roughness = 0.25;
+        api.world.wetify(smoothMat);
+        const mesh = new (api.scene.children.find((o) => o.isMesh).constructor)(new boxCtor(1.6, 0.3, 1.6), roughMat);
+        mesh.position.set(0, 0, 0);
+        scene2.add(mesh);
+        const cam = api.camera.clone();
+        cam.near = 0.05; cam.far = 50; cam.aspect = 1; cam.updateProjectionMatrix();
+        const lum = () => {
+          // The wetness mask reads the world's up vector in view space from a
+          // CPU-side uniform, so the probe has to feed it its own camera.
+          const inv = new (cam.matrixWorld.constructor)().copy(cam.matrixWorld).invert();
+          api.world.wetSky.value.set(0, 1, 0).transformDirection(inv);
+          r2.setRenderTarget(target);
+          r2.render(scene2, cam);
+          r2.setRenderTarget(null);
+          const buf = new Uint8Array(64 * 64 * 4);
+          r2.readRenderTargetPixels(target, 0, 0, 64, 64, buf);
+          let sum = 0;
+          for (let p = 0; p < buf.length; p += 4) {
+            sum += 0.299 * buf[p] + 0.587 * buf[p + 1] + 0.114 * buf[p + 2];
+          }
+          return sum / (64 * 64);
+        };
+        const level = api.world.wetU.value;
+        cam.position.set(0, 1.3, 0.7); cam.lookAt(0, 0, 0); cam.updateMatrixWorld(true);
+        // Control: the same box with an unpatched material, to tell a black
+        // shader apart from a black render target.
+        mesh.material = new (api.director.base.mats.bark.constructor)(0xb3a796);
+        const control = lum();
+        mesh.material = roughMat;
+        api.world.wetU.value = 0; const topDry = lum();
+        api.world.wetU.value = 1; const topWet = lum();
+        mesh.material = smoothMat;
+        api.world.wetU.value = 0; const smoothDry = lum();
+        api.world.wetU.value = 1; const smoothWet = lum();
+        cam.position.set(0, -1.3, -0.7); cam.lookAt(0, 0, 0); cam.updateMatrixWorld(true);
+        mesh.material = roughMat;
+        api.world.wetU.value = 0; const underDry = lum();
+        api.world.wetU.value = 1; const underWet = lum();
+        api.world.wetU.value = level;
+        target.dispose();
+        const rel = (dry, wet) => ((wet - dry) / dry * 100).toFixed(1);
+        await info(`wet probe: control ${control.toFixed(1)}, rough top ${topDry.toFixed(1)} -> ${topWet.toFixed(1)} (${rel(topDry, topWet)}%), `
+          + `smooth top ${smoothDry.toFixed(1)} -> ${smoothWet.toFixed(1)} (${rel(smoothDry, smoothWet)}%), `
+          + `underside ${underDry.toFixed(1)} -> ${underWet.toFixed(1)} (${rel(underDry, underWet)}%)`);
+      }
       if (q.get('shotWetAblate')) {
         // Same view bone dry, to measure what the wet sheen actually contributes
         // rather than trusting an eyeball against an overcast sky.
-        const rain = w.rain, wet = w.wet;
-        w.rain = 0; w.wet = 0;
+        // Wet vs bone dry, with the rain curtain dropped from BOTH frames so
+        // only the surfaces may differ: the distribution of the difference is
+        // what separates hollows filling in from a film laid on evenly.
+        const rainLevel = w.rain, wet = w.wet;
+        w.rain = 0;
         await api.step(1 / 30, true);
-        const B = snap();
-        w.rain = rain; w.wet = wet;
-        let sum = 0, lifted = 0, peak = 0;
+        const wetFrame = snap();      // soaked ground, no curtain
+        w.wet = 0;
+        await api.step(1 / 30, true);
+        const B = snap();             // same ground, dry
+        w.rain = rainLevel; w.wet = wet;
+        let sum = 0, lifted = 0, peak = 0, unchanged = 0, strong = 0;
         for (let k = 0; k < B.length; k += 4) {
-          const d = Math.abs(A[k] - B[k]) + Math.abs(A[k + 1] - B[k + 1]) + Math.abs(A[k + 2] - B[k + 2]);
+          const d = Math.abs(wetFrame[k] - B[k]) + Math.abs(wetFrame[k + 1] - B[k + 1]) + Math.abs(wetFrame[k + 2] - B[k + 2]);
           sum += d;
           if (d > 12) lifted++;
+          if (d <= 3) unchanged++;
+          if (d > 60) strong++;
           if (d > peak) peak = d;
         }
-        await info(`wet vs dry: mean per-pixel delta ${(sum / (B.length / 4) / 3).toFixed(1)}, `
-          + `${lifted} pixels differ by >4/channel, peak ${peak}`);
+        const total = B.length / 4;
+        // How much of the island's baked basin field stands water at this
+        // rain level. Mirrors the shader's poolDepth test (upper bound: the
+        // CPU mirror cannot see the surface normal, so steep cells inside a
+        // basin are still counted).
+        let flooding = 0, basins = 0;
+        {
+          const pd = api.world.puddleData;
+          // Read the level from before the ablation: applyWetness(0) already
+          // zeroed the uniform, and this mirror wants the soaked value.
+          const soakedLevel = wet;
+          for (let i = 0; i < pd.length; i += 4) {
+            if (pd[i] > 0) basins++;
+            const shelter = pd[i + 1] / 255;
+            const level = soakedLevel * (1 - shelter);
+            const need = 0.66 - 0.46 * level + (pd[i + 2] / 255 - 0.5) * 0.12;
+            if (level > 0.04 && pd[i] / 255 > need) flooding++;
+          }
+        }
+        await info(`wet vs dry: mean per-pixel delta ${(sum / total / 3).toFixed(1)}, `
+          + `unchanged ${((unchanged / total) * 100).toFixed(0)}% of pixels, `
+          + `${lifted} differ by >4/channel, ${strong} strongly (>20/channel), peak ${peak}; `
+          + `basin cells ${basins}, flooding now ${flooding}`);
         await save('shot_dry', B);
         await api.step(1 / 30, true);
         snap(); // wet frame back on the surface for --crop
