@@ -1,6 +1,6 @@
 {
-  "version": "1.11.7",
+  "version": "1.11.8",
   "url": "NightfallIsland.zip",
-  "sha256": "f19757f902a89bea5a12ff1361970b0449e8cc7743c23218ee8daa75ad20a075",
-  "notes": "Rain squalls with wet, slick ground and rain sound; torch and lantern lights fade instead of popping by distance; zombie eyes now glow through bloom"
+  "sha256": "c601f1b6e7553d79944bfa00aedbff3d0ea8de9597362b06d8595cf1328d2647",
+  "notes": "Optimization pass: shadow maps refresh only when a caster moved, grass and flowers kept out of the SSAO buffer, effects pooled in typed arrays, shaders precompiled at load, zombie face detail LOD"
 }
