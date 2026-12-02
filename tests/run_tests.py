@@ -62,7 +62,7 @@ def browser_test(browser):
                 process.terminate()
                 process.wait(timeout=10)
                 server.shutdown()
-    print("PASS: game startup, controller play and menus, window repair, weapons and terrain shader", flush=True)
+    print("PASS: game startup, controller play and menus, window repair, weapons, planted turrets and terrain shader", flush=True)
 
 
 def main():
@@ -76,6 +76,7 @@ def main():
         sys.exit("Install Node.js 24+ to run the game tests.")
     commands = [
         [node, "tests/game_test.mjs"],
+        [node, "tests/vermin_test.mjs"],
         [node, "js/controller_test.js"],
         [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "*_test.py"],
     ]

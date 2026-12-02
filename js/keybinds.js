@@ -1,11 +1,14 @@
 // Ids name the action, not a key, so a whole layout can be reshuffled without
 // the game's handlers chasing key codes. Defaults follow Call of Duty's PC
 // keyboard & mouse layout: melee on E, use/interact on F, lethal equipment
-// (throw grenade) on G, tactical equipment (sidearm) on Q, chat on Enter,
-// reload on R, crouch on C, sprint on Shift, weapon switch on 1 / 2 plus the
-// scroll wheel. Arrow keys and Right Shift stay as movement/sprint aliases
-// because they are alternatives rather than keys being replaced; the keys this
-// game used before (V, B, T) are not kept, so one key means one action.
+// (throw grenade) on G, tactical equipment (the plant key for a turret you
+// bought) on Q, chat on Enter, reload on R, crouch on C, sprint on Shift,
+// weapon switch on 1 / 2 plus the scroll wheel, and 3 as the grenade-pouch
+// selector on the same number row. The sidearm moved off Q onto V to make room
+// for the gadget: Q is the equipment key a CoD player already reaches for,
+// and one key still means one action, so the knife cannot share it.
+// Arrow keys and Right Shift stay as movement/sprint aliases
+// because they are alternatives rather than keys being replaced.
 export const DEFAULT_BINDINGS = {
   moveForward: ['Move forward', 'KeyW', 'ArrowUp'],
   moveBack: ['Move backward', 'KeyS', 'ArrowDown'],
@@ -19,15 +22,23 @@ export const DEFAULT_BINDINGS = {
   reload: ['Reload', 'KeyR'],
   interact: ['Use / interact', 'KeyF'],
   melee: ['Melee', 'KeyE'],
-  sidearm: ['Draw sidearm', 'KeyQ'],
+  sidearm: ['Draw sidearm', 'KeyV'],
+  // The gadget key. It arms turret placement rather than drawing anything:
+  // with a turret purchase unspent it puts a translucent turret where you
+  // are looking, and the click that follows plants it there (see Turrets).
+  placeTurret: ['Place turret', 'KeyQ'],
   throw: ['Throw grenade', 'KeyG'],
   slot1: ['Weapon slot 1', 'Digit1'],
   slot2: ['Weapon slot 2', 'Digit2'],
+  // 3 picks which grenade Throw spends, following the number-row logic of 1
+  // and 2: it is a selector, not an action, so it reads as a slot key.
+  slot3: ['Throwable slot', 'Digit3'],
   chat: ['Multiplayer chat', 'Enter']
 };
-// v3 renames every binding id, so an older save cannot be validated against
-// them and falls back to the defaults above rather than half-loading.
-const STORAGE = 'nightfall.keybinds.v3';
+// v4 adds the plant key and moves the sidearm, so an older save cannot be
+// validated against these ids and falls back to the defaults above rather
+// than half-loading a layout that no longer has a Q on it.
+const STORAGE = 'nightfall.keybinds.v4';
 const supported = (code) => /^(Key[A-Z]|Digit[0-9]|Numpad[0-9]|Arrow(Up|Down|Left|Right)|Space|Enter|Shift(Left|Right)|Mouse[0-4]|Backquote|Bracket(Left|Right)|Backslash|Semicolon|Quote|Comma|Period|Slash)$/.test(code);
 const labelFor = (code) => ({ Mouse0: 'Left click', Mouse1: 'Middle click', Mouse2: 'Right click',
   Mouse3: 'Mouse 4', Mouse4: 'Mouse 5', ShiftLeft: 'Left Shift', ShiftRight: 'Right Shift' })[code]

@@ -1153,6 +1153,21 @@ export class World {
     this.gridMap.get(k).push(c);
   }
 
+  // Things the player and the round add and take away again (a planted
+  // turret, cleared at the end of a run): the hash keeps its own reference,
+  // so both lists have to lose the entry or a removed collider would still
+  // block nearColliders and every ray test that reads the grid.
+  removeCollider(c) {
+    if (!c) return;
+    let i = this.colliders.indexOf(c);
+    if (i >= 0) this.colliders.splice(i, 1);
+    const k = `${Math.floor(c.x / this.gridCell)},${Math.floor(c.z / this.gridCell)}`;
+    const list = this.gridMap.get(k);
+    if (!list) return;
+    i = list.indexOf(c);
+    if (i >= 0) list.splice(i, 1);
+  }
+
   // --- compound walls (see layout.js) -------------------------------------
   // Push a circle (pos.x/pos.z, radius r) out of every solid wall piece.
   // Windows are solid for walking (zombies climb them separately); gates are

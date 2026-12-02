@@ -33,26 +33,77 @@ page provides the Windows installer. A native mobile installer is unavailable.
 - **Gore and hit reactions** — shots leave wounds where they land, heads
   snap back, torsos twist, shot legs buckle. Arms and legs take their own
   damage and come off at the elbow/knee (shotguns and plasma blasts do it
-  most); a zombie that loses a leg keeps coming as a **crawler**. Deaths
-  are physical: knees give out on headshots, big hits throw bodies
-  backwards, others pitch forward or spin as they fall.
+  most); a zombie that loses a leg keeps coming as a **crawler**. A critter's
+  legs are hit channels too: a spider loses the leg you actually shot and
+  both species keep hunting on the rest, slowed rather than crippled.
+  Deaths are physical: knees give out on headshots, big hits throw bodies
+  backwards, others pitch forward or spin as they fall — and a critter
+  collapses, its legs folding under it as the body drops and rolls.
 - **Rounds (balanced for one player)** - 4 zombies in round 1, 6, 8, 11,
   14, then +2.5 per round (at most 60), with only 4 to 14 alive at once.
   Runners appear from round 5, **Brutes** (3x health, +150 points) from
-  round 7, sprinters from round 11. You get 22 seconds between rounds and
-  the barricades are restored for you. Tune it in `SOLO` in js/game.js.
+  round 7, sprinters from round 11. The roster keeps growing as you survive:
+  **giant spiders** start arriving in round 5 (half a zombie's health, +90
+  points, and the critter you meet most: up to a fifth of all spawns, because
+  a spider can always get in) and **zombie hounds** in round 8 (+120 points,
+  usually two at a time). Every kind ramps with the round but is capped at a
+  share of the mix, so the dead stay the majority. Tune it in `SOLO` in js/game.js,
+  the chances in `Game.enemyChance`, and the species table `VERMIN` in js/vermin.js.
 - **Zombie behaviour** — they steer around trees and rocks, detour when
   stuck, and telegraph attacks (a growl and arms raised overhead, then a
   lunge): back off in time and the swing misses. Big hits stagger them.
+- **Critter behaviour** — the two new species fight differently from the dead.
+  A **spider** ignores barricades: it climbs the outside face of the palisade
+  and pours over the crest, skitters in on eight legs, and stabs downward at
+  shin height after a slow rear-up. A **hound** rips the boards off with its
+  jaws in about half a walker's time, scrambles through the window, and snaps
+  with almost no wind-up; the second of a pair runs in on your far side, so
+  two jaws close from opposite directions. Both are low, fast and hard to
+  finish off: a torn leg comes off at its own joint and they keep coming,
+  limping. Boards only protect you from the dead, and a swing has to be thrown
+  low to reach them.
 - **Movement** — walk, or sprint on a stamina bar (about 4.5 s). Aiming or
   firing cancels a sprint instantly. A red arc shows where hits come from.
+- **Thrown items** — the pouch holds 2 frag, 2 molotov, 1 gas, and neither the
+  Ammo Cache nor a weapon rack restock
+  it: a run spends what it starts with. **1** and **2**
+  pick weapons, and **3** picks which of those three the next Throw spends
+  (frag → molotov → gas, wrapping, skipping kinds already spent; D-pad ↓ on a
+  gamepad, the Pouch button on touch). The kit line brackets the kind a press
+  would spend, and the throw guide draws that grenade's arc. A casing you
+  throw is drawn in the air and tumbles, a frag's fuse carries a glowing bead
+  that shrinks as the fuse burns, and a committed throw — the wind-up after a
+  press, from the pouch decrement until the casing leaves the hand — draws a
+  dashed arc of the same physics the flight uses, with a ring at the first
+  thing it would strike (see `Throwables.drawGuide`, throttled to about eleven
+  marches a second, because each march pays for a world ray test). Holding
+  **Aim** alone draws nothing: that right-click raises a rifle's sights, and
+  an arc across the compound while a gun is shouldered read as a broken
+  sight picture. Grenades damage zombies, never the thrower (see js/throwables.js).
+- **Gadgets** — the **Gadget Bench** in Base Camp sells one thing: a **Sentry
+  Turret** (2000 points). A gadget is bought, not issued, and it is planted
+  rather than carried, so it never enters the two-gun inventory. With a
+  purchase unspent, **Q** puts the round into placement: a semi-transparent
+  turret stands where you are looking, a ring marks the ground it covers, and
+  **Left click** nails it down there (the key means Fire while the ghost is
+  away and Plant while it is standing — see `handleMouseAction`). The ghost
+  steps back along the view when your line ends on a wall, and refuses water,
+  steep ground, another pad or your own feet, announcing why. A plant turns
+  to face the nearest enemy it has a clear sight line to and works over at
+  190 rounds a minute out to 45 m — it carries no magazine, so there is
+  nothing to run out and nothing to restock, and it keeps working for the
+  whole round — and its kills are credited and scored like any other shot
+  (see js/turrets.js). It never fires through a barricade and never at you;
+  one purchase pays for one plant.
 - **Round timer** starts at one minute and adds 25 seconds every round.
   Enemies arrive throughout the round. The surge lasts up to 30 seconds.
   Repair windows and restock during the 22-second break.
   Staying within four metres of the same spot triggers a fog warning after
   45 seconds and damage after 60 seconds.
 - **Points** — 10 per hit, 60 per kill, 100 per headshot kill, 130 per melee
-  kill. You start with 500.
+  kill, plus a bonus per kind for the hard kills: +150 for a Brute, +90 for a
+  spider, +120 for a hound (one list, `killBonus` in js/zombies.js, used by
+  solo and internet play alike). You start with 500.
 - **Weapons** — buy weapons from wall racks: Vandal SMG (camp),
   Brute 12 shotgun (Orchard), Warden AR (Quarry), Longbow DMR — a scoped
   semi-auto marksman rifle (Chapel Ruins) — and Hailstorm LMG (Watchtower).
@@ -61,6 +112,7 @@ page provides the Windows installer. A native mobile installer is unavailable.
   Carry two weapons at a time. Magazine and reserve sizes vary by weapon.
 - **Ammo** — revisit a weapon's wall rack for its ammo (half price), or use
   a wall-mounted **Ammo Cache** (500 points, refills all your weapons).
+  Planted turrets are not part of that: they hold no magazine.
 - **Buildings** — covered shelters break up the courtyards. The camp and
   orchard have upper floors with stairs at both ends. Zombies can follow you
   upstairs. The camp loft has a 325-point ammo locker. The Orchard loft
@@ -117,7 +169,11 @@ Everyone in a lobby uses the same map seed. For testing, add
 - **Sound** - you hear the dead walking (brutes thud, crawlers drag), a snarl
   when one closes in from behind, war drums and horns as rounds start and
   end, hammer blows at the Forge and howls at night. Nights add drifting mist
-  outside the walls and a little more fog.
+  outside the walls and a little more fog. Critters have their own voices:
+  eight legs skitter as a scatter of dry clicks, a hound lands on a pad and
+  scratches with its nails, a spider rasps rather than groans, and each one
+  warns you before it strikes (see `zombieStep`, `zombieGroan` and
+  `critterWindup` in js/audio.js).
 - **Run report** - game over shows accuracy, headshots, limbs severed, boards
   rebuilt, time survived, favourite weapon and any new records.
 - **Loadouts** - Survivor to start; Scavenger, Raider, Breacher, Marksman and
@@ -286,7 +342,10 @@ js/sprites.js      floating text labels and glow sprites
 js/progression.js  saved profile, loadouts, daily challenge
 js/weapons.js      weapon stats, firing/recoil/ADS/reload, viewmodel animation
 js/gunmodels.js    detailed gun models, gloved hands/arms, weapon materials
-js/zombies.js      zombie models, animation, AI, hit volumes
+js/throwables.js   the grenade pouch: flight, blast, burn and the throw guide
+js/turrets.js      the plant kit: bought Sentry Turret, its aim ghost, tracking and rounds
+js/zombies.js      zombie models, animation, AI, hit volumes (shared with critters)
+js/vermin.js       giant spider and zombie hound: models, gaits, wall climb, collapse
 js/effects.js      particles, tracers, explosion flashes
 js/world.js        terrain, water, vegetation, rocks, sky, day/night
 js/textures.js     procedural tileable textures + normal maps

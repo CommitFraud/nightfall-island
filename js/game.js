@@ -1,12 +1,16 @@
 // Zombie-survival director: rounds, spawning, points, player health, buy
-// stations (weapon crates, the Fortune Crate, perk shrines) and power-ups.
+// stations (weapon crates, the Fortune Crate, perk shrines, the Gadget Bench)
+// and power-ups.
 import * as THREE from 'three';
-import { WEAPONS, buildWeaponModel, weaponStats, FORGED_NAMES, GRENADES, isMelee } from './weapons.js';
+import { WEAPONS, buildWeaponModel, weaponStats, FORGED_NAMES, GRENADES, GADGETS, isMelee } from './weapons.js';
 import { LOADOUTS, dailyInfo, stream } from './progression.js';
 import { label } from './sprites.js';
 import { Base } from './base.js';
 import { Throwables } from './throwables.js';
+import { Turrets } from './turrets.js';
 import { ZONES, STATIONS, zoneAt } from './layout.js';
+import { killBonus } from './zombies.js';
+import { VERMIN } from './vermin.js';
 
 export const DIFFICULTY = {
   easy: { dmg: 0.6, hp: 0.8, spd: 0.9 },
@@ -58,7 +62,10 @@ export class Game {
     this.useHeld = false; // E/F held (rebuilding windows)
     this.repairT = 0;
     zombies.effects = effects;
+    // Severed-limb stats count the person-shaped bodies: a spider's leg is
+    // not the "crawler" mechanic, so it must not inflate the run stats.
     zombies.onSever = (z, part) => {
+      if (z.critter) return;
       this.run.limbs++;
       if (part[0] === 'l' && z.health > 0 && !z.legCounted) { z.legCounted = true; this.run.crawlers++; }
     };
@@ -75,6 +82,13 @@ export class Game {
     // damages zombies, tears barricades and leaves a fire in the world, which
     // is game state, not hand state.
     this.throwables = new Throwables({ game: this, world, effects, audio, scene, camera });
+    // The plant kit lives with the director for the same reason the pouch
+    // does: a turret costs points to buy, damages the dead, and its rounds
+    // count toward the run's stats, which is round state rather than hand
+    // state. It is built before buildStations because the Gadget Bench
+    // displays a clone of the same model.
+    this.turrets = new Turrets({ game: this, world, zombies: this.zombies, effects, audio, hud, scene, camera });
+    this.turretCredit = 0;
     this.buildStations();
     this.reset();
   }
@@ -88,8 +102,13 @@ export class Game {
       this.world.freezeTime = this.savedTime.freeze;
       this.savedTime = null;
     }
-    this.run = { shots: 0, hits: 0, limbs: 0, crawlers: 0, melee: 0, boards: 0, gates: 0, forged: 0, time: 0, earned: 0, byWeapon: {} };
+    this.run = { shots: 0, hits: 0, limbs: 0, crawlers: 0, melee: 0, boards: 0, gates: 0, forged: 0,
+      turrets: 0, time: 0, earned: 0, byWeapon: {} };
+    // Which enemy kinds this run has met, so a new species is only named once
+    // (kept out of run, which is reported and saved as plain numbers).
+    this.seenKinds = new Set();
     this.knifeIssued = false;
+    this.throwHinted = false; // the throw-guide hint, once per run
     this.daily = null;
     this.rng = { spawn: Math.random, box: Math.random, drop: Math.random };
     this.zombies.clear();
@@ -136,6 +155,10 @@ export class Game {
     this.weapons.reset();
     this.weapons.reloadMult = 1;
     this.throwables.reset();
+    // A new run plants nothing and owes nothing: purchases do not survive
+    // a restart, and neither do the plants or their colliders.
+    this.turrets.reset();
+    this.turretCredit = 0;
     for (const s of this.stations) if (s.kind === 'box') this.closeBox(s, true);
     this.hud.setPerks([]);
     this.hud.setRound(0);
@@ -206,8 +229,9 @@ export class Game {
       headshots: this.headshots,
       accuracy: r.shots ? Math.min(100, Math.round((r.hits / r.shots) * 100)) : 0,
       // A grenade or a generic swing has no WEAPONS entry of its own, so the
-      // favourite falls back to the pouch name and the old "Melee" label.
-      favourite: fav ? (fav[0] === 'melee' ? 'Melee' : WEAPONS[fav[0]]?.name ?? GRENADES[fav[0]]?.name) : '—'
+      // favourite falls back to the pouch name and the old "Melee" label. A
+      // turret's rounds are reported the same way: by the gadget's name.
+      favourite: fav ? (fav[0] === 'melee' ? 'Melee' : WEAPONS[fav[0]]?.name ?? GRENADES[fav[0]]?.name ?? GADGETS[fav[0]]?.name) : '—'
     };
   }
 
@@ -307,6 +331,42 @@ export class Game {
     return win ? { ...win.spawn, window: win } : null;
   }
 
+  // Which kind a spawn roll produces this round. Every kind has a first round
+  // it can appear in and a ceiling on its share of the mix, so the enemy
+  // roster keeps growing as you survive more rounds without one species
+  // swamping the others. The critters' numbers live in VERMIN (see vermin.js).
+  enemyChance(n) {
+    const C = {
+      brute: n >= 7 ? Math.min(0.1, 0.04 + (n - 7) * 0.008) : 0,
+      sprinter: n >= 11 ? Math.min(0.25, (n - 10) * 0.04) : 0,
+      runner: THREE.MathUtils.clamp((n - 4) * 0.11, 0, 0.65)
+    };
+    for (const kind in VERMIN) {
+      const V = VERMIN[kind];
+      C[kind] = n < V.first ? 0 : Math.min(V.cap, V.base + (n - V.first) * V.ramp);
+    }
+    return C;
+  }
+
+  // The body a kind is built from, before the difficulty and daily multipliers
+  // are applied at the call site. Health scales with the round like a zombie's,
+  // then by the kind's own frame (VERMIN[kind].health): a spider goes down to
+  // two rifle shots, a hound takes about as many as a walker.
+  enemyStats(n, type, rnd) {
+    const V = VERMIN[type];
+    if (V) {
+      return { health: this.zombieHealth(n) * V.health,
+        speed: V.speed[0] + rnd() * (V.speed[1] - V.speed[0]), damage: V.damage };
+    }
+    switch (type) {
+      case 'brute': return { health: this.zombieHealth(n) * 3, speed: 1.9 + rnd() * 0.4, damage: 50 };
+      case 'sprinter': return { health: this.zombieHealth(n), speed: 4.3 + rnd() * 0.5, damage: 30 };
+      case 'runner': return { health: this.zombieHealth(n), speed: 3.0 + rnd() * 0.6, damage: 30 };
+      default: return { health: this.zombieHealth(n),
+        speed: 1.0 + rnd() * 0.45 + Math.min(n, 15) * 0.035, damage: 30 };
+    }
+  }
+
   spawnZombie() {
     const s = this.findSpawn(this.rng.spawn);
     if (!s) return false;
@@ -315,34 +375,55 @@ export class Game {
     const D = this.rules;
     const rnd = this.rng.spawn;
     const r = rnd();
-    const runnerP = THREE.MathUtils.clamp((n - 4) * 0.11, 0, 0.65);
-    const sprinterP = n >= 11 ? Math.min(0.25, (n - 10) * 0.04) : 0;
-    // Brutes: big, slow-ish, tough, hit hard — one in ~20 from round 7.
-    const bruteP = n >= 7 ? Math.min(0.1, 0.04 + (n - 7) * 0.008) : 0;
+    const C = this.enemyChance(n);
     let type = 'walker';
-    let speed = 1.0 + rnd() * 0.45 + Math.min(n, 15) * 0.035;
-    let health = this.zombieHealth(n);
-    let damage = 30; // four hits to go down at 100 health
-    if (rnd() < bruteP) {
-      type = 'brute';
-      speed = 1.9 + rnd() * 0.4;
-      health *= 3;
-      damage = 50;
-    } else if (r < sprinterP) { type = 'sprinter'; speed = 4.3 + rnd() * 0.5; }
-    else if (r < sprinterP + runnerP || this.modId === 'sprint') { type = 'runner'; speed = 3.0 + rnd() * 0.6; }
+    // Brutes: big, slow-ish, tough, hit hard — one in ~20 from round 7.
+    if (rnd() < C.brute) type = 'brute';
+    // Spiders from round 5 and hounds from round 8; both are drawn fresh so
+    // the humanoid mix downstream of them is unchanged by their arrival.
+    else if (rnd() < C.spider) type = 'spider';
+    else if (rnd() < C.hound) type = 'hound';
+    else if (r < C.sprinter) type = 'sprinter';
+    else if (r < C.sprinter + C.runner || this.modId === 'sprint') type = 'runner';
+    const S = this.enemyStats(n, type, rnd);
     const z = this.zombies.spawn(s.x, s.z, {
-      health,
-      speed: speed * D.spd,
+      health: S.health,
+      speed: S.speed * D.spd,
       type,
-      damage: damage * D.dmg
+      damage: S.damage * D.dmg
     }, this.daily ? rnd : Math.random);
     z.window = s.window;
+    // Name the new enemy the first time it turns up in a run: a thing that
+    // comes over the wall has to be learned as different from a thing that
+    // boards its way in.
+    if (!this.seenKinds.has(type)) {
+      this.seenKinds.add(type);
+      const V = VERMIN[type];
+      if (V) {
+        this.hud.announce(V.intro);
+        this.audio.critterArrival?.(type);
+      }
+    }
+    // A hound almost never comes alone: the pack-mate takes another window and
+    // then runs in on your far side (see the flank handling in zombies.js).
+    if (type === 'hound' && rnd() < VERMIN.hound.pack) {
+      const mate = this.findSpawn(rnd);
+      if (!mate) return true;
+      mate.window.spawns++;
+      const m = this.enemyStats(n, 'hound', rnd);
+      const mz = this.zombies.spawn(mate.x, mate.z, {
+        health: m.health, speed: m.speed * D.spd, type: 'hound', damage: m.damage * D.dmg
+      }, this.daily ? rnd : Math.random);
+      mz.window = mate.window;
+    }
     return true;
   }
 
   // --- combat ---------------------------------------------------------------
   hitZombie(z, dmg, part, point, dir, weaponId, opts = {}) {
-    const def = WEAPONS[weaponId];
+    // A gadget's stats are not in WEAPONS: a turret aims with a tracking head
+    // of its own, but its rounds still multiply on a headshot like a gun's.
+    const def = WEAPONS[weaponId] ?? GADGETS[weaponId];
     if (part === 'head' && def && !opts.noHeadMult) dmg *= def.headMult;
     if (part !== 'head' && part !== 'body') dmg *= 0.85; // limbs soak a little less
     // The Headhunter daily halves body shots - but not for something that has
@@ -367,7 +448,7 @@ export class Game {
       const kit = isMelee(weaponId) || !!GRENADES[weaponId];
       if (isMelee(weaponId)) this.run.melee++;
       this.run.byWeapon[weaponId] = (this.run.byWeapon[weaponId] || 0) + 1;
-      this.addPoints((kit ? 130 : part === 'head' ? 100 : 60) + (z.type === 'brute' ? 150 : 0) +
+      this.addPoints((kit ? 130 : part === 'head' ? 100 : 60) + killBonus(z) +
         (this.modId === 'head' && part === 'head' ? 50 : 0));
       if (part === 'head') {
         const up = new THREE.Vector3(0, 1, 0);
@@ -384,7 +465,9 @@ export class Game {
     let struck = false;    for (const z of this.zombies.list) {
       if (z.state === 'dead') continue;
       const c = z.pos.clone();
-      c.y += 1;
+      // Aim at the middle of the body: a hound's centre is its back, a
+      // spider's is its abdomen, both far lower than a person's chest.
+      c.y += z.coreY;
       const d = c.distanceTo(p);
       if (d > radius) continue;
       if (!struck) { struck = true; this.onShotHit(); }
@@ -422,7 +505,10 @@ export class Game {
     }
     if (!best) return false;
     const p = best.pos.clone();
-    p.y += def?.melee ? def.high : 1.2;
+    // A swing meets a critter at its own height: the bar bites at a hound's
+    // shoulder and a knife at a spider's carapace, not at chest height. See
+    // VERMIN[kind].coreY.
+    p.y += best.critter ? best.coreY * 1.2 : (def?.melee ? def.high : 1.2);
     this.hitZombie(best, def?.melee ? def.damage : 160, 'body', p, fwd, id);
     this.audio.meleeHit?.(id);
     this.player.shake = Math.max(this.player.shake, id === 'crowbar' ? 0.24 : 0.1);
@@ -433,7 +519,36 @@ export class Game {
   // looking. The weapon system owns the windup and the counts; this owns
   // what the item then does.
   throwGrenade(id) {
-    return this.throwables.throw(id);
+    const item = this.throwables.throw(id);
+    // The throw guide is easy to miss if you have never sighted one, so the
+    // first throw of a run says what it is showing. Once per run, not once
+    // per grenade.
+    if (item && !this.throwHinted) {
+      this.throwHinted = true;
+      this.hud.announce('THE ARC SHOWS WHERE THE CASING LANDS');
+    }
+    return item;
+  }
+
+  // --- the plant kit ---------------------------------------------------------
+  // The gadget key (Q) arms placement when a purchase is unspent, and the
+  // next press steps it off. The click that nails a turret down is routed
+  // here too, because main.js has to know placement is up before it lets
+  // Left click mean Fire (see handleMouseAction) - the same key means the
+  // shot while the ghost is away and the plant while it is standing.
+  turretKey() {
+    return this.turrets.planKey();
+  }
+
+  plantTurret() {
+    return this.turrets.placeKey();
+  }
+
+  // True while the ghost is standing somewhere: the one question the input
+  // layer asks, and it is the turret module's answer rather than a flag the
+  // director could forget to clear.
+  get planting() {
+    return this.turrets.planning;
   }
 
   damagePlayer(amount, from) {
@@ -566,7 +681,7 @@ export class Game {
       for (const z of this.zombies.list) {
         if (z.state === 'dead') continue;
         const c = z.pos.clone();
-        c.y += 1;
+        c.y += z.coreY;
         this.effects.explosion(c, 1.5);
         this.zombies.damage(z, 1e9, 'body', null);
         this.kills++;
@@ -682,6 +797,50 @@ export class Game {
           r.position.set(-0.11 + i * 0.044, 1.27, 0.2);
           g.add(r);
         }
+      } else if (d.kind === 'gadget') {
+        // The Gadget Bench: a workbench with the turret it sells standing on
+        // it. The sample is a clone of the plant model, so the bench and the
+        // thing you buy are unmistakably the same object, and it shares the
+        // turret's materials (already collected by collectWetMaterials, so
+        // the bench's sample gets rain in with the rest of the kit).
+        const bench = shadow(new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.13, 0.72), wood));
+        bench.position.y = 0.9;
+        g.add(bench);
+        for (const [x, z] of [[-0.63, -0.25], [0.63, -0.25], [-0.63, 0.25], [0.63, 0.25]]) {
+          const leg = shadow(new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.88, 0.09), iron));
+          leg.position.set(x, 0.45, z);
+          g.add(leg);
+        }
+        const sample = this.turrets.probe.clone();
+        sample.visible = true; // the probe is kept hidden on purpose (see Turrets)
+        sample.scale.setScalar(0.78);
+        sample.position.set(0, 0.97, -0.04);
+        sample.rotation.y = -0.6;
+        g.add(sample);
+        st.sample = sample;
+        // The sign hangs ABOVE the sample rather than behind it: a label is a
+        // Sprite, and sprites are depth tested, so a name set at board height
+        // on a bench whose turret stands a head taller reads as a bare iron
+        // plate. The sample's lens tops out near two metres, so the board
+        // clears it and the price stays legible from the middle of the camp.
+        const board = shadow(new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.44, 0.07), iron));
+        board.position.set(0, 2.42, -0.26);
+        g.add(board);
+        const enamel = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.32, 0.03),
+          new THREE.MeshStandardMaterial({ color: 0x113325, roughness: 0.85 }));
+        enamel.position.set(0, 2.42, -0.2);
+        g.add(enamel);
+        // Brackets from the board to the post behind it, so the sign is
+        // obviously carried by the bench rather than floating over it.
+        for (const x of [-0.6, 0.6]) {
+          const bracket = shadow(new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.52), iron));
+          bracket.position.set(x, 2.36, 0);
+          g.add(bracket);
+        }
+        const tag = label(GADGETS[d.gadget].name.toUpperCase(), null, '#8ff2c4');
+        tag.position.set(0, 2.44, 0.1);
+        tag.scale.set(1.5, 0.46, 1);
+        g.add(tag);
       } else {
         // Fortune Crate: banded chest with a hinged lid.
         const chest = shadow(new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.6, 0.8), wood));
@@ -715,7 +874,8 @@ export class Game {
         }
         st.boxState = 'idle';
       }
-      this.world.addCollider({ x: d.x, y, z: d.z, r: d.kind === 'box' || d.kind === 'forge' ? 0.95 : 0.75, top: 1.4 });
+      this.world.addCollider({ x: d.x, y, z: d.z,
+        r: d.kind === 'box' || d.kind === 'forge' ? 0.95 : d.kind === 'gadget' ? 0.85 : 0.75, top: 1.4 });
       this.stations.push(st);
     }
   }
@@ -760,6 +920,21 @@ export class Game {
         ? { text: `Refill ${def.name} ammo`, cost: def.price / 2 }
         : { text: `Buy ${def.name}`, cost: def.price };
     }
+    if (s.kind === 'gadget') {
+      const T = GADGETS[s.gadget];
+      // A gadget is aimed by pointing the view, so it only belongs to mouse
+      // play: the bench says so rather than selling points worth spending
+      // on a plant nobody can make (see refreshInput's turretBinding).
+      if (!this.hud.turretBinding) {
+        return { text: `${T.name} needs a mouse and keyboard to plant`, cost: null };
+      }
+      // An unspent purchase is worth naming on the bench that sold it, or
+      // the thing you paid for is easy to forget you still owe.
+      if (this.turretCredit) {
+        return { text: `Plant a turret: ${this.hud.turretBinding}, then click`, cost: null };
+      }
+      return { text: `Buy ${T.name}`, cost: T.price };
+    }
     if (s.kind === 'perk') {
       const P = PERKS[s.perk];
       return this.perks.has(s.perk) ? { text: `${P.name} — already yours`, cost: null } : { text: `${P.name}: ${P.desc}`, cost: P.price };
@@ -790,6 +965,17 @@ export class Game {
         this.audio.pickup?.();
         this.hud.announce('AMMO REFILLED');
       }
+      return;
+    }
+    if (s.kind === 'gadget') {
+      const T = GADGETS[s.gadget];
+      if (!this.hud.turretBinding) return; // not plantable with these controls
+      if (!this.spend(T.price)) return;
+      // A purchase is a plant you owe: the key only means something from here
+      // on, and the number of them is what caps how many turrets a run can
+      // afford to have watching the compounds.
+      this.turretCredit++;
+      this.hud.announce(`TURRET PURCHASED — PRESS ${this.hud.turretBinding} TO PLACE IT`);
       return;
     }
     if (s.kind === 'forge') {
@@ -927,13 +1113,25 @@ export class Game {
 
   // The HUD's kit line: what the melee slot and the grenade pouch hold.
   // Written out in words because "2 / 1" next to a weapon box reads as ammo.
+  // The kind a press would spend - the one key 3 has picked, or the nearest
+  // kind with stock - is bracketed, the way the weapon box shows which of the
+  // two guns is held. Brackets rather than a colour because the line is plain
+  // text that has to read the same in every skin.
   kitLine() {
     const W = this.weapons;
     const parts = [];
     if (W.sidearm) parts.push(`${WEAPONS[W.sidearm.id].name} ${W.drawnSidearm ? 'drawn' : 'sheathed'}`);
     else parts.push('No sidearm');
+    const spend = W.nextThrowable();
     const left = Object.entries(GRENADES).filter(([id]) => W.pouch[id] > 0);
-    parts.push(left.length ? `Pouch: ${left.map(([id, g]) => `${W.pouch[id]} ${g.short}`).join(', ')}` : 'Pouch empty');
+    parts.push(left.length
+      ? `Pouch: ${left.map(([id, g]) => (id === spend ? `[${W.pouch[id]} ${g.short}]` : `${W.pouch[id]} ${g.short}`)).join(', ')}`
+      : 'Pouch empty');
+    // ...and the plant kit, which the turret module is better placed to
+    // describe than the director: an unspent purchase is listed as something
+    // you still owe, so a bought turret cannot be forgotten about.
+    const turret = this.turrets.kitLine();
+    if (turret) parts.push(turret);
     return parts.join(' · ');
   }
 
@@ -1000,16 +1198,18 @@ export class Game {
       else this.zombies.updatePuppets(dt, ctx);
     }
 
-    // keep the player out of zombie bodies
+    // keep the player out of zombie bodies (a critter's body is smaller, and
+    // you have to be able to stand near a hound without one being under you)
     for (const z of this.zombies.list) {
       if (z.state === 'dead') continue;
       const dx = P.pos.x - z.pos.x;
       const dz = P.pos.z - z.pos.z;
       const d2 = dx * dx + dz * dz;
-      if (d2 < 0.55 && d2 > 1e-6) {
+      const min = z.pushR;
+      if (d2 < min * min && d2 > 1e-6) {
         const d = Math.sqrt(d2);
-        P.pos.x = z.pos.x + (dx / d) * 0.74;
-        P.pos.z = z.pos.z + (dz / d) * 0.74;
+        P.pos.x = z.pos.x + (dx / d) * min;
+        P.pos.z = z.pos.z + (dz / d) * min;
       }
     }
 
@@ -1052,6 +1252,10 @@ export class Game {
     // Grenades keep flying, burning and hissing through the restock break too:
     // a bottle that is still burning at the end of a round stays where it is.
     this.throwables.update(dt);
+    // Planted turrets keep watching through the break as well: that is the
+    // point of putting one beside a barricade, it works the compounds while
+    // your hands are busy on boards and your back is against the wall.
+    this.turrets.update(dt);
     this.base.update(dt, this.round, this.coop?.size || 1);
     this.base.updateTorches(dt, 1 - this.world.day, P.pos);
 

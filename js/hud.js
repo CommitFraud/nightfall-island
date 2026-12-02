@@ -356,10 +356,34 @@ export class HUD {
       const ox = s.x - px;
       const oz = s.z - pz;
       if (Math.abs(ox) > lim || Math.abs(oz) > lim) continue;
-      c.fillStyle = s.kind === 'box' ? '#6fe0ff' : s.kind === 'perk' ? '#ff7ad9' : s.kind === 'ammo' ? '#9be05a' : s.kind === 'forge' ? '#b06cff' : '#e8c27a';
+      c.fillStyle = s.kind === 'box' ? '#6fe0ff' : s.kind === 'perk' ? '#ff7ad9' : s.kind === 'ammo' ? '#9be05a' :
+        s.kind === 'forge' ? '#b06cff' : s.kind === 'gadget' ? '#57e6a4' : '#e8c27a';
       c.fillRect(CX + ox * S - 3, CY + oz * S - 3, 6, 6);
       c.strokeStyle = 'rgba(0,0,0,0.7)';
       c.strokeRect(CX + ox * S - 3, CY + oz * S - 3, 6, 6);
+    }
+    // Planted turrets: a mint pip with a tick toward the way the head is
+    // turned. The kit outlives the round you planted it in, so the map has
+    // to say which compounds are already covered and which are still yours
+    // to walk into - and a turret you cannot see across the compound is
+    // otherwise impossible to remember.
+    for (const t of extra.turrets || []) {
+      const ox = t.x - px;
+      const oz = t.z - pz;
+      if (Math.abs(ox) > lim || Math.abs(oz) > lim) continue;
+      const mx = CX + ox * S;
+      const my = CY + oz * S;
+      c.fillStyle = '#57e6a4';
+      c.beginPath();
+      c.arc(mx, my, 3, 0, Math.PI * 2);
+      c.fill();
+      c.strokeStyle = 'rgba(20, 90, 60, 0.95)';
+      c.lineWidth = 1.6;
+      c.beginPath();
+      c.moveTo(mx, my);
+      c.lineTo(mx - Math.sin(t.yaw) * 6, my - Math.cos(t.yaw) * 6);
+      c.stroke();
+      c.lineWidth = 1;
     }
     // Other players (multiplayer)
     for (const o of extra.players || []) {
@@ -371,15 +395,21 @@ export class HUD {
       c.arc(CX + ox * S, CY + oz * S, 4, 0, Math.PI * 2);
       c.fill();
     }
-    // Zombies    c.fillStyle = '#ff2a1a';
+    // Zombies and critters. A critter's dot is amber and slightly larger, so
+    // the map tells you "something low and fast is under your feet" apart
+    // from a shuffling body, which is the difference between shooting down
+    // and shooting past.
+    c.fillStyle = '#ff2a1a';
     for (const z of extra.zombies || []) {
       if (z.state === 'dead') continue;
       const ox = z.pos.x - px;
       const oz = z.pos.z - pz;
       if (Math.abs(ox) > lim || Math.abs(oz) > lim) continue;
+      if (z.critter) { c.fillStyle = '#ffb32a'; }
       c.beginPath();
-      c.arc(CX + ox * S, CY + oz * S, 2.6, 0, Math.PI * 2);
+      c.arc(CX + ox * S, CY + oz * S, z.critter ? 3.2 : 2.6, 0, Math.PI * 2);
       c.fill();
+      c.fillStyle = '#ff2a1a';
     }
 
     // Player arrow (map up = -z).

@@ -89,6 +89,23 @@ export const GRENADES = {
 };
 export const POUCH = { frag: 2, molotov: 2, gas: 1 };
 
+// --- gadgets: kit you plant rather than carry -----------------------------------
+// A gadget never enters the two-gun inventory, never shows in the weapon box
+// and never gets a viewmodel, so its stats are not a WEAPONS entry: a turret
+// aims with a tracking head of its own rather than off your shoulder. It
+// still reports its own id to Game.hitZombie, which is why the damage columns
+// look like a gun's. Unlike the pouch (2 of each, never restocked) and unlike
+// a carried gun, a plant holds no rounds at all: it is a fixture, and what
+// limits it is its rate of fire and its reach, not a magazine.
+// price: points spent at the Gadget Bench; rpm: rounds per minute the gun can
+// cycle; range: how far it will chase a target.
+export const GADGETS = {
+  sentry: {
+    name: 'Sentry Turret', price: 2000, damage: 40, rpm: 190,
+    spread: 0.006, pellets: 1, range: 45, headMult: 2.4, sound: 'sentry'
+  }
+};
+
 // Melee kills are scored differently (you have to close on them), and the
 // generic gun-butt swing has always reported itself as 'melee'.
 export function isMelee(id) {
@@ -376,6 +393,10 @@ export class WeaponSystem {
     this.sidearm = null;
     this.drawnSidearm = false;
     this.pouch = { ...POUCH };
+    // Which grenade Throw spends, as an index into the GRENADES order: key 3
+    // walks it the way 1 and 2 walk the weapon slots, so the kind you asked
+    // for stays picked until you pick another.
+    this.pouchSlot = 0;
     // The three sidearms are built up front and left invisible: the first
     // draw of a round would otherwise pay for their shaders mid-fight (the
     // warm-up pass in main.js compiles what is listed here).
@@ -499,6 +520,7 @@ export class WeaponSystem {
     this.sidearm = null;
     this.drawnSidearm = false;
     this.pouch = { ...POUCH };
+    this.pouchSlot = 0;
     this.give('pistol');
   }
 
@@ -558,15 +580,53 @@ export class WeaponSystem {
   }
 
   // --- the grenade pouch ------------------------------------------------------
-  // One press spends the next grenade in the pouch, in frag/molotov/gas order,
-  // so the pouch reads in the HUD is enough to know what you are about to get.
+  // The kinds in pouch order, resolved once: the selection walks this row.
+  throwableKinds() {
+    return Object.keys(GRENADES);
+  }
+
+  // The grenade the next press of Throw spends: the picked kind if it still
+  // has one, otherwise the nearest kind down the row that does, so a press
+  // never fails while the pouch holds anything. The throw guide in throwables.js
+  // reads this, which is why the arc always matches what you are about to get.
+  nextThrowable() {
+    const kinds = this.throwableKinds();
+    const picked = ((this.pouchSlot ?? 0) % kinds.length + kinds.length) % kinds.length;
+    for (let i = 0; i < kinds.length; i++) {
+      const k = kinds[(picked + i) % kinds.length];
+      if (this.pouch[k] > 0) return k;
+    }
+    return null;
+  }
+
+  // Key 3 moves the pick to the next kind that still has a grenade, the way
+  // the weapon-slot keys move between the two guns: tapping it walks the row
+  // and wraps, skipping anything already spent.
+  cycleThrowable(step = 1) {
+    const kinds = this.throwableKinds();
+    const n = kinds.length;
+    const from = ((this.pouchSlot ?? 0) % n + n) % n;
+    for (let i = 1; i <= n; i++) {
+      const k = kinds[((from + step * i) % n + n) % n];
+      if (this.pouch[k] > 0) {
+        this.pouchSlot = kinds.indexOf(k);
+        return this.pouchSlot;
+      }
+    }
+    return from; // nothing left to pick: the row does not move
+  }
+
+  // A press spends the picked grenade, and the pick stays on the kind that
+  // was actually spent, so a pouch that ran out mid-selection leaves you
+  // walking the row from where you really are.
   throwGrenade() {
     if (this.state === 'throwing' || this.state === 'switching' || this.state === 'forging') return null;
-    const id = Object.keys(GRENADES).find((k) => this.pouch[k] > 0);
+    const id = this.nextThrowable();
     if (!id) {
       this.audio.deny?.();
       return null;
     }
+    this.pouchSlot = this.throwableKinds().indexOf(id);
     this.pouch[id]--;
     this.state = 'throwing';
     this.stateT = 0;

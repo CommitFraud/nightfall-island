@@ -13,7 +13,12 @@ const GUN_REPORTS = {
   sentinel: [0.126, 5700, 1120, 166, 0.50, 0.20, 0.32],
   dmr: [0.175, 5200, 730, 127, 0.61, 0.33, 0.52],
   surveyor: [0.210, 6000, 580, 104, 0.67, 0.39, 0.69],
-  lmg: [0.150, 3900, 650, 115, 0.57, 0.33, 0.43]
+  lmg: [0.150, 3900, 650, 115, 0.57, 0.33, 0.43],
+  // A planted turret: a braced, belt-fed autocannon heard from across a
+  // compound. Tighter and drier than a handheld gun's report - it is not
+  // shouldered, so what reaches you is the crack and almost no punch, and the
+  // tail is short because the gun stays where it was planted.
+  sentry: [0.070, 6200, 1500, 196, 0.30, 0.09, 0.12]
 };
 
 export class AudioEngine {
@@ -560,6 +565,21 @@ export class AudioEngine {
     const now = this.ctx.currentTime;
     if (now < (this.groanCooldown || 0)) return;
     this.groanCooldown = now + 0.35;
+    // A hound's voice is a snarl: a low roll with the teeth showing through.
+    // A spider has no voice at all - it rasps, dry and high, which is what
+    // gives one away when it is running under your feet in the dark.
+    if (type === 'hound' || type === 'spider') {
+      const vol = 0.26 / (1 + dist * 0.12);
+      if (type === 'spider') {
+        this.noiseHit({ dur: 0.5, vol: vol * 0.9, type: 'bandpass', freq: 3200, freqEnd: 1500, q: 2.5, pan });
+        this.noiseHit({ t: 0.12, dur: 0.3, vol: vol * 0.5, type: 'highpass', freq: 5200, pan });
+      } else {
+        this.tone({ dur: 0.55, vol, type: 'sawtooth', freq: 95, freqEnd: 165, pan });
+        this.tone({ t: 0.12, dur: 0.45, vol: vol * 0.5, type: 'square', freq: 140, freqEnd: 90, pan });
+        this.noiseHit({ dur: 0.4, vol: vol * 0.5, type: 'bandpass', freq: 900, freqEnd: 420, q: 1.6, pan });
+      }
+      return;
+    }
     const ctx = this.ctx;
     const s = now;
     const dur = 0.7 + Math.random() * 0.9;
@@ -601,6 +621,37 @@ export class AudioEngine {
 
   zombieSwipe() {
     this.noiseHit({ dur: 0.2, vol: 0.2, type: 'bandpass', freq: 500, freqEnd: 1800, q: 1.2 });
+  }
+
+  // The wind-up cue for a critter: the same "something is about to hit you"
+  // job zombieSwipe does for a person, but voiced by jaws or chelicerae.
+  critterWindup(type) {
+    if (type === 'hound') {
+      this.noiseHit({ dur: 0.22, vol: 0.24, type: 'bandpass', freq: 900, freqEnd: 2400, q: 1.8 });
+      this.tone({ dur: 0.18, vol: 0.2, type: 'sawtooth', freq: 120, freqEnd: 210 });
+    } else {
+      for (let i = 0; i < 3; i++) {
+        this.noiseHit({ t: i * 0.05, dur: 0.05, vol: 0.16, type: 'bandpass', freq: 2800 + i * 600, q: 1.4 });
+      }
+    }
+  }
+
+  // The sting that plays once when a new species first turns up in a run
+  // (see spawnZombie in game.js). Short and dry, so it reads as an announcement
+  // rather than as one of the round horns.
+  critterArrival(type) {
+    if (!this.ctx) return;
+    if (type === 'hound') {
+      this.tone({ dur: 0.35, vol: 0.16, type: 'sawtooth', freq: 110, freqEnd: 220 });
+      this.tone({ t: 0.22, dur: 0.4, vol: 0.12, type: 'square', freq: 146, freqEnd: 92 });
+      this.noiseHit({ t: 0.1, dur: 0.3, vol: 0.1, type: 'bandpass', freq: 1200, freqEnd: 500, q: 1.5 });
+    } else {
+      for (let i = 0; i < 6; i++) {
+        this.noiseHit({ t: i * 0.07, dur: 0.05, vol: 0.1, type: 'bandpass',
+          freq: 2200 + i * 420, q: 1.6 });
+      }
+      this.tone({ t: 0.3, dur: 0.5, vol: 0.07, type: 'triangle', freq: 320, freqEnd: 240 });
+    }
   }
 
   playerHurt() {
@@ -728,6 +779,23 @@ export class AudioEngine {
     const now = this.ctx.currentTime;
     if (now < (this.stepCooldown || 0)) return;
     this.stepCooldown = now + 0.06;
+    // A spider's eight legs land as a scatter of dry clicks on litter, not as
+    // a footfall; a hound lands on a pad and scratches with the nails. Both
+    // have to read as "small animal moving under you" at a glance.
+    if (type === 'spider') {
+      const vol = 0.34 / (1 + dist * 0.3);
+      for (let i = 0; i < 4; i++) {
+        this.noiseHit({ t: i * 0.035 + Math.random() * 0.02, dur: 0.04, vol: vol * (0.5 + Math.random() * 0.5),
+          type: 'bandpass', freq: 2400 + Math.random() * 1600, q: 1.2, pan });
+      }
+      return;
+    }
+    if (type === 'hound') {
+      const vol = 0.52 / (1 + dist * 0.25);
+      this.noiseHit({ dur: 0.07, vol, type: 'lowpass', freq: 320 + Math.random() * 170, pan });
+      this.noiseHit({ t: 0.05, dur: 0.05, vol: vol * 0.45, type: 'bandpass', freq: 1500, q: 1, pan });
+      return;
+    }
     const brute = type === 'brute';
     const vol = (brute ? 0.75 : 0.42) / (1 + dist * 0.25);
     if (crawler) {

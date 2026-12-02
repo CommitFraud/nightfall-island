@@ -180,6 +180,11 @@ export function configureMap(seed) {
   shuffle(['ironhide', 'swift', 'quickhands', 'hollow']).forEach((perk, zone) => place({ kind: 'perk', perk }, zone));
   place({ kind: 'forge' }, choose([3, 4]));
   place({ kind: 'forge' }, choose([6, 7]));
+  // The Gadget Bench goes in the camp: the kit it sells (a Sentry Turret you
+  // plant rather than carry) has to be within reach the moment a run has
+  // earned enough points for it, and it is the one station you come back to
+  // every round rather than only once.
+  place({ kind: 'gadget', gadget: 'sentry' }, 0);
 }
 
 export const zoneIndex = (id) => ZONES.findIndex((z) => z.id === id);

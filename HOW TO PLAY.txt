@@ -53,12 +53,42 @@ TOUCHSCREEN
 
 CO-OP
   Everyone fights the same zombies; more players means more of them.
+  The later rounds send the critters too: spiders climb over the wall and
+  hounds come in pairs, and everyone around your world sees the same ones.
   If you go down, a teammate can revive you (they hold E beside you).
   If you bleed out you're back when the round ends. If everyone goes down
   or the host quits, the run is over. Press T to chat.
   Round 1 lasts one minute. Every round adds 25 seconds, with a faster
   surge near the end. A 22-second break gives you time to
   restock and repair windows by hand. Move when the fog warning appears.
+
+THROWING
+  Press Throw for the grenade you have picked: frag, bottle or acid gas.
+  Pick one the way you pick a weapon - tap 3 on the number row to move the
+  pick to the next kind that still has one (D-pad down on a controller, the
+  Pouch button on touch); it wraps around and skips kinds already spent.
+  The kit line lists the pouch and brackets the kind a press would spend.
+  Press Throw spends that grenade, and while the throw winds up a dashed arc
+  shows the flight with a ring where the casing will land - aim at that ground
+  before you press, because Aim alone draws nothing: that key raises a rifle's
+  sights. Casings are visible in the air, a frag's fuse glows as it burns,
+  grenades only ever hurt the dead, and nothing restocks the pouch mid-run.
+
+PLANTING A TURRET
+   The Gadget Bench in Base Camp sells the Sentry Turret (2000 points). It is
+   bought like a weapon, with your run points, and it is planted like nothing
+   else: after the purchase, press Q and a semi-transparent turret appears
+   where you are looking, with a ring showing the ground it covers. Green
+   means you may plant there; red tells you why you may not (water, a steep
+   slope, a barricade, a tree, your own feet or another turret's pad) - the
+   ghost steps back on its own when your view ends on a wall, so a pad beside
+   a barricade is usually found for you. Click to plant: the turret turns to face
+   the nearest enemy it can actually see and works it at 190 rounds a minute -
+   it carries no magazine, so there is nothing to run out and nothing to restock
+   on it, and it keeps working for the whole round. It never fires through a
+   wall or at you; each purchase pays for one plant; press Q again to put
+   the ghost away. The bench keeps its wares off gamepad and touchscreen play,
+   where there is no way to point a plant.
 
 UPDATES
   The Windows launcher checks GitHub for updates when you open it. The

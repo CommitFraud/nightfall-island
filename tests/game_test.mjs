@@ -11,7 +11,9 @@ const { Buildings } = await import('../js/buildings.js');
 const { World } = await import('../js/world.js');
 const { Game } = await import('../js/game.js');
 const { Base, planLightSlots, TORCH } = await import('../js/base.js');
-const { WEAPONS, RECOIL, weaponStats, SIDEARM_IDS, GRENADES, POUCH, isMelee } = await import('../js/weapons.js');
+const { WEAPONS, RECOIL, weaponStats, SIDEARM_IDS, GRENADES, POUCH, GADGETS, isMelee, WeaponSystem } = await import('../js/weapons.js');
+const { Throwables } = await import('../js/throwables.js');
+const { Turrets } = await import('../js/turrets.js');
 const { AudioEngine } = await import('../js/audio.js');
 const { KeyBindings, DEFAULT_BINDINGS } = await import('../js/keybinds.js');
 const { LocalSplitInputs, splitViewports } = await import('../js/local_split.js');
@@ -174,10 +176,15 @@ const bindings = new KeyBindings(storage);
 // notices first and the thing a refactor is most likely to break.
 const primary = (id) => DEFAULT_BINDINGS[id]?.[1];
 check(primary('melee') === 'KeyE' && primary('interact') === 'KeyF', 'Melee is E and use is F, as in Call of Duty');
-check(primary('throw') === 'KeyG' && primary('sidearm') === 'KeyQ', 'Lethal equipment is G and tactical equipment is Q');
+// Q is the equipment key a Call of Duty player already reaches for, and it
+// now belongs to the plant kit: the sidearm had to move off it rather than
+// share it, because one key still means one action.
+check(primary('throw') === 'KeyG' && primary('sidearm') === 'KeyV', 'Lethal equipment is G and the sidearm sits on V');
+check(primary('placeTurret') === 'KeyQ', 'The gadget key takes Q, where tactical equipment lives');
 check(primary('chat') === 'Enter' && primary('reload') === 'KeyR' && primary('crouch') === 'KeyC',
   'Chat is Enter, reload R, crouch C');
 check(primary('slot1') === 'Digit1' && primary('slot2') === 'Digit2', 'Weapon slots stay on 1 and 2');
+check(primary('slot3') === 'Digit3', 'The grenade picker follows the same number row onto 3');
 {
   const keys = Object.values(DEFAULT_BINDINGS).flat();
   check(new Set(keys).size === keys.length, 'No two default bindings share a key');
@@ -317,7 +324,271 @@ for (const [width, height] of [[1919, 1079], [720, 1281]]) {
   for (let i = 0; i < 1800; i++) { a.ctx.currentTime = i / 30; a.ambience(1 / 30); }
   check(hits.length < dense / 2, `A light drizzle thins out to ${hits.length} hits`);
 }
+// --- thrown items: the casing must be visible, and a sighted throw must --
+// show where it lands. The display probe that warms the grenade shaders is
+// kept hidden on purpose, and a clone inherits visible=false, which is how a
+// thrown grenade ended up flying blind; the guide march is the same physics
+// as the flight, so the test compares the prediction against the landing.
+{
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(70, 1.6, 0.1, 400);
+  camera.position.set(0, 1.7, 0);
+  camera.lookAt(0, 1.7, -14);
+  camera.updateMatrixWorld(true);
+  const quiet = { emit: () => {}, explosion: () => {}, dirt: () => {}, blood: () => {} };
+  const world = { getHeight: () => 0, colliders: [],
+    buildings: { route: () => null, stairs: [], raycast: (o, d, max) => max } };
+  const zombies = { list: [], raycast: () => null };
+  // The pouch a run starts with, as far as the throw guide cares: what is
+  // left to spend, which kind is picked, and whether the player is sighting.
+  // These are the real WeaponSystem methods, so the guide cannot drift from
+  // what a press of Throw would do.
+  const weapons = { pouch: { ...POUCH }, pouchSlot: 0, ads: false, state: 'idle', threw: false };
+  for (const m of ['throwableKinds', 'nextThrowable', 'cycleThrowable']) {
+    weapons[m] = WeaponSystem.prototype[m].bind(weapons);
+  }
+  const game = { weapons, zombies, explode: () => {} };
+  const throwables = new Throwables({ game, world, effects: quiet, audio: {}, scene, camera });
+
+  check(weapons.nextThrowable() === 'frag', 'A fresh run is picked on the first kind in the pouch');
+
+  // Key 3 picks which grenade Throw spends, walking the row the way 1 and 2
+  // walk the weapon slots: it wraps, and it skips kinds already spent.
+  weapons.cycleThrowable(1);
+  check(weapons.nextThrowable() === 'molotov', 'Tapping 3 moves the pick down the row');
+  weapons.cycleThrowable(1);
+  check(weapons.nextThrowable() === 'gas', 'and again onto the gas');
+  weapons.cycleThrowable(1);
+  check(weapons.nextThrowable() === 'frag', 'and wraps back to the start of the row');
+  weapons.cycleThrowable(-1);
+  check(weapons.nextThrowable() === 'gas', 'the pick walks backwards too');
+  weapons.pouch.gas = 0;
+  check(weapons.nextThrowable() === 'frag', 'a spent pick falls on to the next kind held, wrapping the row');
+  weapons.cycleThrowable(1);
+  check(weapons.pouchSlot === 0 && weapons.nextThrowable() === 'frag',
+    'and cycling skips past what is already gone');
+  weapons.pouch = { ...POUCH };
+  weapons.pouchSlot = 1;
+  weapons.state = 'idle';
+  weapons.audio = {};
+  // A press spends the picked kind, not the first kind in the row.
+  const spent = WeaponSystem.prototype.throwGrenade.call(weapons);
+  check(spent === 'molotov', 'Throw spends the grenade you picked with 3');
+  check(weapons.pouch.molotov === POUCH.molotov - 1 && weapons.pouch.frag === POUCH.frag,
+    'only the picked kind comes out of the pouch');
+  check(weapons.pouchSlot === 1, 'and the pick stays there');
+  weapons.pouch = { frag: 0, molotov: 0, gas: 0 };
+  check(weapons.nextThrowable() === null, 'An empty pouch has nothing to spend');
+  check(weapons.cycleThrowable(1) === weapons.pouchSlot, 'and the picker cannot move with nothing in it');
+  weapons.pouch = { ...POUCH };
+  weapons.pouchSlot = 0;
+  weapons.state = 'idle';
+  weapons.threw = false;
+  const it = throwables.throw('frag');
+  check(it.mesh.visible, 'A thrown grenade shows its casing (a hidden probe clone does not)');
+  check(it.mesh.children.some((c) => c.isMesh && c.material === throwables.emberMat),
+    'A frag carries a fuse ember to follow in the dark');
+  const ember = it.ember.scale.x;
+  for (let i = 0; i < 90; i++) throwables.update(1 / 60);
+  check(it.dead || it.ember.scale.x < ember * 0.75, 'The ember burns down with the fuse');
+
+  // The guide belongs to a committed throw, not to Aim. The same right-click
+  // raises a rifle's sights, so an arc drawn across the compound while a gun
+  // is shouldered read as a broken sight picture: only the wind-up of the
+  // grenade in the hand draws it (see Throwables.updateGuide).
+  weapons.state = 'idle';
+  weapons.ads = true;
+  weapons.threw = false;
+  throwables.update(1 / 30);
+  check(!throwables.guide.visible && !throwables.guideRing.visible,
+    'Aiming a gun must not draw the throw guide');
+  weapons.ads = false;
+  weapons.state = 'throwing';
+  weapons.threw = false;
+  throwables.update(1 / 30);
+  check(throwables.guide.visible, 'The wind-up draws the flight of the grenade in the hand');
+  check(throwables.guideRing.visible, 'and marks where it lands');
+  check(throwables.guide.geometry.drawRange.count > 6, 'The guide is a run of dashes, not one line');
+  const ring = throwables.guideRing.position.clone();
+  check(ring.z < -1 && ring.distanceTo(camera.position) > 2, 'The landing mark is out in front of the thrower');
+  check(ring.y >= -0.05 && ring.y < 0.4, 'The mark sits on the ground, not floating or buried');
+
+  // The prediction has to agree with the flight it predicts.
+  weapons.threw = true; // the release: the guide goes, the casing starts
+  const thrown = throwables.throw('frag');
+  let landed = null;
+  for (let i = 0; i < 400 && !landed && !thrown.dead; i++) {
+    const before = thrown.pos.clone();
+    throwables.update(1 / 60);
+    if (thrown.pos.y <= 0.06 && before.y > 0.06) landed = thrown.pos.clone();
+  }
+  check(landed, 'A frag thrown level reaches the ground');
+  check(landed.distanceTo(ring) < 1.5,
+    `The guide lands within 1.5 m of the real throw (${landed.distanceTo(ring).toFixed(2)} m off)`);
+
+  // And it stays out of the way the moment nothing is in the hand: a throw
+  // that has already released, and a gun raised at the sights, draw nothing.
+  weapons.threw = true;
+  weapons.state = 'idle';
+  weapons.ads = true;
+  throwables.update(1 / 30);
+  check(!throwables.guide.visible && !throwables.guideRing.visible,
+    'The guide is hidden while you are simply running with a gun up');
+  weapons.pouch = { frag: 0, molotov: 0, gas: 0 };
+  weapons.state = 'throwing';
+  weapons.threw = false;
+  throwables.update(1 / 30);
+  check(!throwables.guide.visible, 'Nothing is drawn when the pouch is spent');
+  throwables.reset();
+  check(!throwables.guide.visible && throwables.items.length === 0, 'A new run clears the guide and the pouch');
+}
+
+// --- the plant kit: a gadget you buy, then plant where you are looking ----
+// A Sentry Turret is not carried, so it never enters the weapon inventory;
+// it is bought at the Gadget Bench, planted by a click on the spot the
+// ghost is standing on, and it only spends rounds down a clear sight line.
+// This runs the same ray test the guns use, against a flat stub world, so
+// the test can watch the rules rather than the terrain.
+{
+  const T = GADGETS.sentry;
+  check(T.price > 0 && T.range > 10, 'The turret is priced and short of the whole map');
+  check(!('mag' in T) && !T.mag, 'A plant holds no rounds of its own');
+  check(!WEAPONS.sentry, 'A gadget is not a carried weapon');
+
+  // Buying it: the bench prices the kit it sells, refuses when the run is
+  // short of points, and otherwise leaves one plant owed per purchase.
+  const announced = [];
+  const bench = { kind: 'gadget', gadget: 'sentry' };
+  const buyer = {
+    state: 'playing', nearStation: bench, points: T.price - 1, turretCredit: 0,
+    run: { turrets: 0 },
+    hud: { announce: (t) => announced.push(t), denyFlash: () => {}, setPoints: () => {}, pointsPop: () => {}, turretBinding: 'Q' },
+    audio: { deny: () => {}, buy: () => {} },
+    weapons: { inventory: [] },
+    turrets: { needsAmmo: () => false, refill: () => false }
+  };
+  buyer.spend = Game.prototype.spend.bind(buyer);
+  buyer.promptFor = Game.prototype.promptFor.bind(buyer);
+  buyer.interact = Game.prototype.interact.bind(buyer);
+  check(buyer.promptFor(bench).cost === T.price, 'The Gadget Bench prices the turret it sells');
+  // A turret is planted by pointing the view, so the bench keeps its wares
+  // off a gamepad or a touchscreen rather than selling points that cannot
+  // be spent (main.js refreshInput clears hud.turretBinding for those).
+  const touchBuyer = { ...buyer, points: 99999, hud: { ...buyer.hud, turretBinding: '' } };
+  touchBuyer.promptFor = Game.prototype.promptFor.bind(touchBuyer);
+  touchBuyer.interact = Game.prototype.interact.bind(touchBuyer);
+  check(touchBuyer.promptFor(bench).cost === null && touchBuyer.promptFor(bench).text.includes('mouse'),
+    'The bench will not sell a plant these controls cannot make');
+  touchBuyer.interact();
+  check(touchBuyer.points === 99999 && touchBuyer.turretCredit === 0, 'and it never spends points for it');
+  buyer.interact();
+  check(buyer.points === T.price - 1 && buyer.turretCredit === 0,
+    'A run short of points cannot buy the gadget');
+  buyer.points = T.price;
+  buyer.interact();
+  check(buyer.points === 0 && buyer.turretCredit === 1, 'A purchase spends its points and owes one plant');
+  check(announced[announced.length - 1].includes('Q'), 'and the announce names the key that spends it');
+  check(buyer.promptFor(bench).cost === null, 'An unspent purchase shows as a plant, not another price');
+  check(Game.prototype.kitLine.call({ turretCredit: 1, turrets: { kitLine: () => '1 turret purchase to plant' },
+    weapons: { sidearm: null, pouch: { ...POUCH }, nextThrowable: () => 'frag' } }).includes('turret purchase'),
+    'the kit line keeps the owed plant in view');
+
+  // Planting: the ghost stands where the look line meets the world, and the
+  // click puts a real turret there.
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(70, 1.6, 0.1, 400);
+  camera.position.set(0, 1.7, -120);
+  camera.lookAt(0, 1.7, -146);
+  camera.updateMatrixWorld(true);
+  const colliders = [];
+  const world = { colliders, getHeight: () => 0,
+    addCollider: (c) => colliders.push(c), removeCollider: (c) => { const i = colliders.indexOf(c); if (i >= 0) colliders.splice(i, 1); },
+    buildings: { raycast: (o, d, max) => max, stairs: [] } };
+  const effects = { emit: () => {}, tracer: () => {}, sparks: () => {}, blood: () => {}, dirt: () => {} };
+  const audio = { deny: () => {}, pickup: () => {}, gun: () => {} };
+  const hud = { announce: () => {}, denyFlash: () => {} };
+  const zombies = { list: [], raycast: () => null };
+  const game = { state: 'playing', turretCredit: 1, run: { turrets: 0, shots: 0, hits: 0 },
+    player: { pos: new THREE.Vector3(0, 0, 0), yaw: 0 }, onShotFired: () => game.run.shots++,
+    onShotHit: () => game.run.hits++, hitZombie: () => {} };
+  const turrets = new Turrets({ game, world, zombies, effects, audio, hud, scene, camera });
+  check(turrets.planKey() && turrets.planning, 'Q arms placement when a purchase is unspent');
+  const spot = turrets.computePlant();
+  check(spot.valid, `An open pad far from the walls may be planted (${spot.block})`);
+  check(Math.abs(spot.z - (-146)) < 0.35 && Math.abs(spot.x) < 0.01,
+    'The ghost stands on the look line, not at a fixed distance');
+  turrets.update(1 / 60);
+  check(turrets.ghostGroup.visible && turrets.ghost.visible, 'and the ghost is drawn while planning');
+  check(turrets.ghostReach.scale.x === T.range, 'the reach ring is exactly the turret\u2019s range');
+  check(turrets.ghost.children.length > 0, 'the ghost is the turret itself, not a marker');
+  check(game.run.turrets === 0 && turrets.list.length === 0, 'Sighting alone plants nothing');
+  check(turrets.placeKey(), 'The click nails the turret down');
+  check(turrets.list.length === 1 && game.run.turrets === 1 && game.turretCredit === 0,
+    'A plant spends the purchase and counts once');
+  const planted = turrets.list[0];
+  check(planted.root.visible, 'A plant shows itself');
+  check(Math.abs(planted.home) < 0.01, 'It faces the way you were looking');
+  check(!turrets.planning, 'The last purchase leaves placement, so Q cannot strafe a ghost');
+  check(colliders.length === 1 && colliders[0].top < 1,
+    'The pad blocks the player but never the turret\u2019s own sight line');
+  turrets.update(1 / 60);
+  check(!turrets.ghostGroup.visible, 'The ghost is gone once nothing is owed');
+
+  // Tracking: it will not spend a round at a body it cannot see, and it
+  // will not spend one until the barrel has actually arrived.
+  const target = { state: 'alive', pos: new THREE.Vector3(0, 0, -160), coreY: 1.1 };
+  zombies.list = [target];
+  zombies.raycast = (o, d, max) => {
+    // The same body the turret acquired, judged along the sight line.
+    const dist = (target.pos.z - o.z) / d.z;
+    return dist > 0 && dist < max ? { zombie: target, part: 'body', dist } : null;
+  };
+  for (let i = 0; i < 40; i++) turrets.update(1 / 60);
+  check(game.run.shots > 0, 'A turret on target spends rounds');
+  check(game.run.hits === game.run.shots, 'and a hit is counted against the shot it came from');
+  // Two thirds of a second at 190 rounds a minute is two rounds, not a hose:
+  // with no magazine to empty, the cycle is the only thing that limits it.
+  check(game.run.shots <= 3, `The turret cycles its rounds, it does not dump them (${game.run.shots} shots in 0.67 s)`);
+  const fired = game.run.shots;
+  // A wall between it and the only enemy: acquire fails, and the round is
+  // not spent into the timber.
+  const blocker = { x: 0, y: 0, z: -154, r: 1.5, top: 3 };
+  colliders.push(blocker);
+  for (let i = 0; i < 40; i++) turrets.update(1 / 60);
+  check(game.run.shots === fired, 'A turret never fires at something it cannot see');
+  colliders.splice(colliders.indexOf(blocker), 1);
+
+  // There is no magazine to run out and no station meant to restock one:
+  // a plant keeps working for as long as the round and the sight line last.
+  check(!('mag' in planted) && !('refill' in turrets) && !('needsAmmo' in turrets),
+    'A plant has no rounds of its own');
+  for (let i = 0; i < 120; i++) turrets.update(1 / 60);
+  // Two more seconds of clear sight line: a magazine would have run out long
+  // before this, so rounds keep coming at the gun's cycle (190 rpm).
+  check(game.run.shots >= fired + 5 && game.run.shots <= fired + 8,
+    `A plant keeps working for as long as the round does (${game.run.shots - fired} rounds in 2 s)`);
+
+  // A second purchase cannot be planted on the first one's pad: pointing at
+  // a turret you already planted walks the ghost back until it clears that
+  // pad, rather than refusing the whole look line.
+  game.turretCredit = 1;
+  turrets.planning = true;
+  camera.lookAt(0, 0, -146.2);
+  camera.updateMatrixWorld(true);
+  const near = turrets.computePlant();
+  check(near.valid, `the search walks back off an occupied pad to a plantable one (${near.block})`);
+  check(Math.hypot(near.x - planted.x, near.z - planted.z) >= 1.87,
+    'and the new pad never overlaps the turret already watching there');
+  turrets.cancel();
+  game.turretCredit = 0;
+
+  // A run that restarts leaves no turret, no collider and no ghost.
+  turrets.reset();
+  check(turrets.list.length === 0 && colliders.length === 0 && !turrets.ghostGroup.visible,
+    'A new run clears the plants, their colliders and the ghost');
+}
+
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
 check(ids.length === new Set(ids).size, 'No duplicate UI element IDs');
-console.log(`PASS: ${checks} assertions across 128 generated maps, stairs, rounds, weapons and UI identifiers`);
+console.log(`PASS: ${checks} assertions across 128 generated maps, stairs, rounds, weapons, planted turrets and UI identifiers`);

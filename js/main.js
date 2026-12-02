@@ -113,7 +113,15 @@ composer.addPass(ssaoPass);
 // speckle. The terrain under them still occludes normally.
 {
   const hide = [player.lanternGroup, player.lanternBeam, world.skyDome, world.cloudPlane, world.stars,
-    effects.group, world.grass, world.flowerStems, world.flowerHeads];
+    effects.group, world.grass, world.flowerStems, world.flowerHeads,
+    // Casings in flight and their fuse ember are small hot objects: re-drawing
+    // them into the AO buffers costs a pass for nothing and lets the bead
+    // stamp a dark patch over whatever it is in front of.
+    game.throwables?.group,
+    // The placement ghost and its rings are an overlay, not an object: let
+    // them into the normal+depth buffer and a translucent turret would
+    // carve a hard AO outline into the wall it is standing against.
+    game.turrets?.ghostGroup];
   const ssaoRender = ssaoPass.render.bind(ssaoPass);
   ssaoPass.render = (...args) => {
     const states = hide.map((p) => p.visible);
@@ -332,6 +340,8 @@ function openMenu() {
   $('scope').classList.remove('on');
   paused = true;
   weapons.trigger = weapons.triggerPressed = weapons.ads = false;
+  // A paused round is not asking for a plant: the ghost goes with the menu.
+  game.turrets.cancel();
   closeChat();
   touch.clear();
   menu.classList.remove('hidden');
@@ -395,6 +405,7 @@ game.onGameOver = (stats) => {
     ['boards rebuilt', stats.boards],
     ['gates opened', stats.gates],
     ['weapons forged', stats.forged],
+    ['turrets planted', stats.turrets],
     ['time survived', `${mins}:${String(Math.floor(stats.time % 60)).padStart(2, '0')}`],
     ['favourite', stats.favourite]
   ];
@@ -479,8 +490,14 @@ function updateBindingHints() {
   heldInputs.clear();
   weapons.trigger = weapons.triggerPressed = weapons.ads = false;
   hud.useBinding = bindings.label('interact', true);
+  // The Gadget Bench names the key that spends a purchase (see Game.promptFor
+  // and Game.interact), so the prompt cannot drift from the layout a player
+  // has rebound. It stays empty off the mouse: the bench keeps its wares
+  // off controls that cannot point a plant (see refreshInput).
+  hud.turretBinding = inputMode === 'mouse' ? bindings.label('placeTurret', true) : '';
   const move = ['moveForward', 'moveLeft', 'moveBack', 'moveRight'].map((id) => bindings.label(id, true)).join(' / ');
-  $('hint').textContent = `${move} move · ${bindings.label('fire', true)} fire · ${bindings.label('ads', true)} aim · ${bindings.label('reload', true)} reload · ${hud.useBinding} use · Esc pause`;
+  $('hint').textContent = `${move} move · ${bindings.label('fire', true)} fire · ${bindings.label('ads', true)} aim · ` +
+    `${bindings.label('reload', true)} reload · ${hud.useBinding} use · ${hud.turretBinding} turret · Esc pause`;
 }
 const keybindMenu = new KeyBindingMenu(bindings, $('keyBindingList'), $('keyBindingStatus'), updateBindingHints);
 updateBindingHints();
@@ -504,6 +521,7 @@ const touch = new TouchControls($('touchControls'), {
   sidearm: (held) => { if (held && canAct()) weapons.sidearmKey(); },
   throw: (held) => { if (held && canAct()) weapons.throwGrenade(); },
   switch: (held) => { if (held && canAct()) weapons.cycle(1); },
+  throwslot: (held) => { if (held && canAct()) weapons.cycleThrowable(); },
   use: (held) => { if (held && canAct()) game.interact(); }
 });
 
@@ -578,6 +596,11 @@ function syncInputMode() {
 function refreshInput() {
   document.body.classList.toggle('touch-mode', touchMode);
   document.body.classList.toggle('controller-mode', inputMode === 'controller');
+  // The plant kit is aimed by pointing the view, which only a mouse does
+  // here: an empty label is how the Gadget Bench learns to keep its wares
+  // off a gamepad or a touchscreen, rather than selling 2000 points of
+  // kit that cannot be planted (see Game.promptFor).
+  hud.turretBinding = inputMode === 'mouse' ? bindings.label('placeTurret', true) : '';
   settings.showInput(inputMode);
   touch.root.hidden = !touchMode || paused;
   touch.root.classList.toggle('waiting', staging());
@@ -587,19 +610,30 @@ function refreshInput() {
 function handleMouseAction(action, held, repeat = false) {
   if (held) keys.add(action);
   else keys.delete(action);
+  // With a turret ghost standing, Left click belongs to the plant: the same
+  // key means the shot while the ghost is away and the plant while it is
+  // there (see Turrets.placeKey). Holding the trigger back reads better than
+  // doing both at once, which is why the mode is a mode.
+  const planting = game.planting;
   if (action === 'fire') {
-    weapons.trigger = held && canAct();
+    weapons.trigger = held && canAct() && !planting;
     if (weapons.trigger && !repeat) weapons.triggerPressed = true;
   }
   if (action === 'ads') weapons.ads = held && canAct();
   if (!held || repeat || !canAct()) return;
+  if (action === 'fire' && planting) {
+    game.plantTurret();
+    return;
+  }
   if (action === 'reload') weapons.reload();
   if (action === 'interact') game.interact();
   if (action === 'melee') weapons.melee();
   if (action === 'sidearm') weapons.sidearmKey();
   if (action === 'throw') weapons.throwGrenade();
+  if (action === 'placeTurret') game.turretKey();
   if (action === 'slot1') weapons.select(0);
   if (action === 'slot2') weapons.select(1);
+  if (action === 'slot3') weapons.cycleThrowable();
 }
 
 function pressBoundInput(code, action, repeat) {
@@ -702,6 +736,10 @@ async function warmShaders() {
     // ...as do the sidearms and the grenade pouch, which only appear once
     // a round is already running: warming them here is what keeps the first
     // knife draw or throw of a run from hitching.
+    // ...and the turret the Gadget Bench sells, whose clone is planted
+    // mid-round: the probe it is copied from stays hidden, so it has to be
+    // borrowed for the compile or the first click of a plant hitches.
+    game.turrets?.probe,
     ...(game.weapons?.sidearmModels ?? []),
     ...(game.throwables?.probes ?? []).map((p) => p.mesh)];
   const was = dormant.map((o) => o?.visible);
@@ -710,12 +748,17 @@ async function warmShaders() {
   // No zombie exists yet, but their skins, garments, teeth and eye glows are
   // shared material instances: hang one detached body in the scene purely so
   // its programs get compiled now instead of on the first spawn.
-  let probe = null;
+  let probe = null, critterProbes = [];
   try {
     probe = zombies.build(Math.random);
-    scene.add(probe.root);
+    // ...and the two critter kinds: their chitin, hide, shell and eye-glow
+    // programs have to be compiled here too, or the first spider to crest
+    // a wall pays for it mid-round (see vermin.js).
+    critterProbes = ['spider', 'hound'].map((t) => zombies.vermin.build(t, Math.random));
+    scene.add(probe.root, ...critterProbes.map((p) => p.root));
     await renderer.compileAsync(scene, camera);
     scene.remove(probe.root);
+    for (const p of critterProbes) scene.remove(p.root);
     probe = null;
     await renderer.compileAsync(vmScene, vmCamera, scene); // the held weapon models
     await renderer.compileAsync(effects.group, camera, scene);
@@ -726,6 +769,7 @@ async function warmShaders() {
   } catch (e) {
     console.warn('Shader warm-up skipped:', e);
     if (probe) scene.remove(probe.root);
+    for (const p of critterProbes) scene.remove(p.root);
   } finally {
     restore();
   }
@@ -861,7 +905,8 @@ function frame(realDt, render = true, elapsed = realDt) {
 
   camera.getWorldDirection(camDir);
   hud.drawMinimap(player.pos.x, player.pos.z, camDir.x, camDir.z, world, {
-    zombies: zombies.list, stations: game.stations, base: game.base, players: net.markers()
+    zombies: zombies.list, stations: game.stations, base: game.base, players: net.markers(),
+    turrets: game.turrets.list
   });
 
   // God rays: aim the radial blur at the sun's screen position.
@@ -933,6 +978,8 @@ function handleControllerInput(dt) {
   if (pad.pressed('throw')) weapons.throwGrenade();
   if (pad.pressed('swap') || pad.pressed('right')) weapons.cycle(1);
   if (pad.pressed('left')) weapons.cycle(-1);
+  // The free d-pad direction picks which grenade the shoulder button throws.
+  if (pad.pressed('down')) weapons.cycleThrowable();
   smoothedPadLook = controllerLook(pad.look, smoothedPadLook, dt, settings.get('padCurve'),
     settings.get('padSmoothing') * 0.0015, settings.get('padOuter') / 100);
   const ads = THREE.MathUtils.lerp(1, settings.get('padADS') / 100, weapons.adsT);

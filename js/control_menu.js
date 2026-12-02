@@ -1,17 +1,20 @@
 export const INPUT_NAMES = { mouse: 'Mouse & keyboard', controller: 'Controller', touch: 'Touchscreen' };
 
 const ACTIONS = ['Move', 'Look', 'Sprint', 'Jump / swim up', 'Aim down sights', 'Fire', 'Reload',
-  'Swap weapon', 'Melee', 'Draw sidearm', 'Throw grenade', 'Use / hold to repair or revive', 'Chat', 'Pause / resume', 'Crouch'];
+  'Swap weapon', 'Melee', 'Draw sidearm', 'Place turret', 'Throw grenade (hold Aim to sight it)', 'Pick throwable (3)', 'Use / hold to repair or revive', 'Chat', 'Pause / resume', 'Crouch'];
 const MAPPINGS = {
-  mouse: ['WASD / arrow keys', 'Mouse', 'Shift', 'Space', 'Right click', 'Left click', 'R', '1 / 2 / wheel', 'E', 'Q', 'G', 'F', 'Enter', 'Esc', 'Hold C'],
-  xbox: ['Left stick', 'Right stick', 'Click left stick to toggle', 'A', 'LT', 'RT', 'X', 'RB', 'Click right stick', 'Back', 'Left bumper', 'Y', 'D-pad ↑', 'Menu ☰', 'B to toggle'],
-  ps5: ['Left stick', 'Right stick', 'L3 to toggle', 'Cross', 'L2', 'R2', 'Square', 'R1', 'R3', 'Select', 'L1', 'Triangle', 'D-pad ↑', 'Options', 'Circle to toggle'],
-  standard: ['Left stick', 'Right stick', 'Click left stick to toggle', 'Bottom button', 'Left trigger', 'Right trigger', 'Left face button', 'Right bumper', 'Click right stick', 'Back button', 'Left bumper', 'Top button', 'D-pad ↑', 'Start / Menu', 'Right face button to toggle'],
-  touch: ['Drag anywhere in the lower left', 'Drag the right side or swipe on Fire', 'Tap Sprint to toggle', 'Tap Jump', 'Tap Aim to toggle', 'Hold Fire', 'Tap Reload', 'Tap Swap', 'Tap Melee', 'Tap Knife', 'Tap Throw', 'Tap or hold Use', 'Tap Chat', 'Tap Menu', 'Tap Crouch to toggle']
+  mouse: ['WASD / arrow keys', 'Mouse', 'Shift', 'Space', 'Right click', 'Left click', 'R', '1 / 2 / wheel', 'E', 'V', 'Q, then click', 'G', '3', 'F', 'Enter', 'Esc', 'Hold C'],
+  // The plant kit is mouse & keyboard only: a turret is aimed by pointing
+  // the view, and every gamepad button a live round uses is already spoken
+  // for, so the row says "not on this device" instead of inventing one.
+  xbox: ['Left stick', 'Right stick', 'Click left stick to toggle', 'A', 'LT', 'RT', 'X', 'RB', 'Click right stick', 'Back', 'Not on a gamepad', 'Left bumper', 'D-pad ↓', 'Y', 'D-pad ↑', 'Menu ☰', 'B to toggle'],
+  ps5: ['Left stick', 'Right stick', 'L3 to toggle', 'Cross', 'L2', 'R2', 'Square', 'R1', 'R3', 'Select', 'Not on a gamepad', 'L1', 'D-pad ↓', 'Triangle', 'D-pad ↑', 'Options', 'Circle to toggle'],
+  standard: ['Left stick', 'Right stick', 'Click left stick to toggle', 'Bottom button', 'Left trigger', 'Right trigger', 'Left face button', 'Right bumper', 'Click right stick', 'Back button', 'Not on a gamepad', 'Left bumper', 'D-pad ↓', 'Top button', 'D-pad ↑', 'Start / Menu', 'Right face button to toggle'],
+  touch: ['Drag anywhere in the lower left', 'Drag the right side or swipe on Fire', 'Tap Sprint to toggle', 'Tap Jump', 'Tap Aim to toggle', 'Hold Fire', 'Tap Reload', 'Tap Swap', 'Tap Melee', 'Tap Knife', 'Not on touch', 'Tap Throw', 'Tap Pouch', 'Tap or hold Use', 'Tap Chat', 'Tap Menu', 'Tap Crouch to toggle']
 };
 // Binding ids, not key codes: the guide asks "what is this action bound to".
 const GUIDE_KEYS = ['moveForward', null, 'sprint', 'jump', 'ads', 'fire', 'reload',
-  null, 'melee', 'sidearm', 'throw', 'interact', 'chat', null, 'crouch'];
+  null, 'melee', 'sidearm', 'placeTurret', 'throw', 'slot3', 'interact', 'chat', null, 'crouch'];
 
 export function showControlGuide(mode, controller, bindings) {
   const pad = controller.pad;

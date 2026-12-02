@@ -351,6 +351,90 @@
         api.world.freezeTime = frozen;
         api.world.timeOfDay = tod;
       }
+      // --- the plant kit: a gadget bought, planted where you look, then left
+      // working the dead it can see (see js/turrets.js) -------------------------
+      // The bench keeps its wares off a gamepad, because a turret is aimed by
+      // pointing the view: that gate is asserted first, and then the label a
+      // mouse player has is put back so the whole buy-plant-shoot chain runs
+      // through the same calls the input layer makes.
+      {
+        const G = api.director;
+        const where = api.player.pos.clone();
+        const frozen = api.world.freezeTime, tod = api.world.timeOfDay;
+        api.world.freezeTime = true;
+        api.player.pos.set(0, api.world.getHeight(0, 0), 0);
+        api.player.eyeFloor = api.player.pos.y;
+        api.player.setRotation(0.7, 0);
+        api.weapons.trigger = api.weapons.triggerPressed = api.weapons.ads = false;
+        api.zombies.clear();
+        G.throwables.reset();
+        G.spawnTimer = 999; // no fresh arrivals while the plant is judged
+        step(0.2);
+        const bench = G.stations.find((s) => s.kind === 'gadget');
+        check(!!bench, 'The generated map has no Gadget Bench');
+        G.points = 900;
+        G.nearStation = bench;
+        check(G.promptFor(bench).cost === null && G.promptFor(bench).text.includes('mouse'),
+          'The bench will not sell a plant these controls cannot make');
+        G.interact();
+        check(G.points === 900 && G.turretCredit === 0, 'The bench spent points on unplantable kit');
+        api.hud.turretBinding = 'Q'; // what refreshInput gives a mouse player
+        G.points = 2000;
+        G.interact();
+        check(G.points === 0 && G.turretCredit === 1, 'The purchase spent its points and owed one plant');
+        G.turretKey(); // the Q key's handler, exactly as the input layer calls it
+        check(G.planting, 'The gadget key did not arm placement');
+        step(0.2);
+        check(G.turrets.ghostGroup.visible && G.turrets.ghost.visible,
+          'No semi-transparent preview appears while placing');
+        const ghostAt = G.turrets.ghost.position;
+        check(Math.hypot(ghostAt.x, ghostAt.z) > 3, 'The ghost stands out along the view, not at the feet');
+        check(G.turrets.ghostReach.scale.x === 45, 'The reach ring is the turret\'s range');
+        check(G.turrets.list.length === 0 && G.turretCredit === 1, 'Sighting alone plants nothing');
+        G.plantTurret(); // the click, routed through the same call main.js makes
+        check(G.turrets.list.length === 1 && G.turretCredit === 0 && G.run.turrets === 1,
+          'The click did not plant the turret and spend the purchase');
+        check(!G.planting, 'The last purchase left placement');
+        const sentry = G.turrets.list[0];
+        check(sentry.root.visible, 'A plant shows itself');
+        // The enemy has to stand somewhere this plant can actually see. A
+        // look line commonly ends on a barricade (and the ghost walks back
+        // off it), so the body is put behind the plant, back across the open
+        // camp, at the first distance its sight test accepts.
+        const shotsBefore = G.run.shots, pointsBefore = G.points;
+        let watched = null, seenAt = 0;
+        for (const d of [3, 4, 5, 6, 8, 10, 12]) {
+          const candidate = api.zombies.spawn(sentry.x + Math.sin(sentry.home) * d,
+            sentry.z + Math.cos(sentry.home) * d, { health: 400, speed: 0, type: 'walker', damage: 0 });
+          step(1.4); // the head slews most of a turn, and hit volumes need a frame
+          if (candidate.health < 400) { watched = candidate; seenAt = d; break; }
+          api.zombies.clear();
+        }
+        check(watched, 'The plant could find nothing to shoot at across the open camp');
+        check(G.run.shots > shotsBefore, 'The turret spent no rounds');
+        // Rounds keep coming until the body dies, and the kill is credited to
+        // the gadget the way a grenade kill is credited to the pouch.
+        for (let i = 0; i < 14 && watched.state !== 'dead'; i++) step(0.5);
+        check(watched.state === 'dead', 'The turret could not finish the body it found');
+        check(G.run.byWeapon.sentry > 0 && G.points > pointsBefore, 'A turret kill is not credited and scored');
+        check(!('mag' in sentry), 'A plant holds no rounds of its own');
+        // It keeps working with the next body in sight: there is no magazine
+        // to empty and no station meant to restock one.
+        api.zombies.clear();
+        api.zombies.spawn(sentry.x + Math.sin(sentry.home) * seenAt,
+          sentry.z + Math.cos(sentry.home) * seenAt, { health: 1e9, speed: 0, type: 'walker', damage: 0 });
+        const stillWorking = G.run.shots;
+        step(1.2);
+        check(G.run.shots > stillWorking, 'The plant went quiet after its first kill');
+        api.zombies.clear();
+        G.turrets.reset();
+        check(G.turrets.list.length === 0, 'A new run left a turret planted');
+        api.hud.turretBinding = '';
+        api.player.pos.copy(where);
+        api.player.eyeFloor = api.player.pos.y;
+        api.world.freezeTime = frozen;
+        api.world.timeOfDay = tod;
+      }
       const standing = api.camera.position.y;
       press(1); step(0.24);
       check(api.player.crouched && api.camera.position.y < standing - 0.4, 'B did not lower the player into crouch');
