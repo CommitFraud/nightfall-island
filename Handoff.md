@@ -108,7 +108,7 @@ index.html ─ launch.js ─ main.js  (bootstrap, input, menus, THE FRAME LOOP)
 
 ---
 
-## 3. The engine (`js/engine/`)
+## 3. The engine (`js/engine.js`, `events.js`, `registry.js`, `content.js`)
 
 The engine is a thin core that the existing game now runs on. It changes how
 modules are wired together, not what they do. Gameplay is unchanged: the
@@ -406,9 +406,15 @@ it; retire it when the new workflow replaces those steps. The checked-in
 `NightfallIsland.zip` and `release/` are now out of date with this branch
 until the next release build.
 
+Keep game files directly in `js/` (no subfolders): the online server
+(`server.py`), the release build (`make_release.py`) and the in-app updater
+already shipped to players (`updater.py`) only accept `js/<name>.js`. A file
+in a subfolder 404s on the hosted site, and installed copies refuse an update
+that contains one.
+
 ### Files changed by the engine work
 
-- **New**: `js/engine/{engine,events,registry,content}.js`,
+- **New**: `js/{engine,events,registry,content}.js`,
   `tests/engine_test.mjs`, `Handoff.md`, `docs/handoff/*.jpg`.
 - `js/main.js`: the engine, services, event bridges, and `frame()` split into systems.
 - `js/game.js`: `POWERUPS` and `BOX_POOL` are exported. `update()` is split
@@ -424,11 +430,11 @@ until the next release build.
   `ENEMIES`. `js/zombies.js`: `z.hit` is the kind's row, and the AI reads its
   numbers from it. `killBonus` is re-exported from enemies.js.
 - `js/vermin.js`: spider and hound get `roll: 'own'`.
-- `js/engine/content.js`: an `enemies` registry and the enemy-table rules.
+- `js/content.js`: an `enemies` registry and the enemy-table rules.
 - **New** `js/stations.js`: `STATION_KINDS`, the station prices and `BOX_POOL`
   (still re-exported by game.js). `js/game.js`: the station methods look the
   kind up there; `REPAIR_POINTS` and `REPAIR_CAP` are exported. `js/hud.js`:
-  radar pips use `mapColor`. `js/engine/content.js`: the station-kind rules.
+  radar pips use `mapColor`. `js/content.js`: the station-kind rules.
 - **New** `js/input_actions.js`: `ACTIONS`, `PAD_ACTIONS`, `TOUCH_ACTIONS`,
   `createActions`. `js/main.js`: the keyboard, mouse, wheel, controller and
   touch handlers call `act()`. `js/controller_support.js`: `BUTTONS` is

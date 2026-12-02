@@ -5,10 +5,10 @@ import { registerHooks } from 'node:module';
 
 const three = new URL('../js/three-module.js', import.meta.url).href;
 registerHooks({ resolve: (name, context, next) => next(name === 'three' ? three : name, context) });
-const { Engine, PHASES } = await import('../js/engine/engine.js');
-const { Events } = await import('../js/engine/events.js');
-const { Registry } = await import('../js/engine/registry.js');
-const { createContent, crossCheck, loadContent } = await import('../js/engine/content.js');
+const { Engine, PHASES } = await import('../js/engine.js');
+const { Events } = await import('../js/events.js');
+const { Registry } = await import('../js/registry.js');
+const { createContent, crossCheck, loadContent } = await import('../js/content.js');
 const { configureMap, STATIONS } = await import('../js/layout.js');
 const { WEAPONS, RECOIL } = await import('../js/weapons.js');
 const { ENEMY_TYPES } = await import('../js/zombies.js');
@@ -320,6 +320,18 @@ const quiet = () => {};
     `every action calls the handler it replaced (${calls})`);
   check(seen.length === Object.keys(ACTIONS).length && seen[0] === 'reload@pad', 'every action is reported as input:action');
   check(act('moveForward', 'mouse') === false && seen.length === Object.keys(ACTIONS).length, 'held controls pass through act() untouched');
+}
+
+// --- shippable file layout -------------------------------------------------------------
+{
+  // server.py, make_release.py and the updater already on players' machines
+  // only accept js/<name>.js: a subfolder 404s online and blocks updates.
+  const { readdirSync } = await import('node:fs');
+  const entries = readdirSync(new URL('../js/', import.meta.url), { withFileTypes: true });
+  const nested = entries.filter((e) => e.isDirectory()).map((e) => e.name);
+  check(nested.length === 0, `js/ has no subfolders (found ${nested})`);
+  const bad = entries.filter((e) => e.isFile() && e.name.endsWith('.js') && !/^[A-Za-z0-9_-]+\.js$/.test(e.name)).map((e) => e.name);
+  check(bad.length === 0, `every js/ file name is one the server and updater accept (${bad})`);
 }
 
 // --- events and sound cues ---------------------------------------------------------

@@ -6,14 +6,14 @@
 // heads: "a new gun also needs a recoil row, a forged name and a model",
 // "a new enemy goes at the END of ENEMY_TYPES or co-op breaks". Each rule is
 // checked at boot and in tests/engine_test.mjs.
-import { WEAPONS, RECOIL, FORGED_NAMES, GRENADES, POUCH, GADGETS, SIDEARM_IDS } from '../weapons.js';
-import { BUILDERS } from '../gunmodels.js';
-import { PERKS, POWERUPS, BOX_POOL } from '../game.js';
-import { STATION_KINDS } from '../stations.js';
-import { VERMIN } from '../vermin.js';
-import { ENEMY_TYPES } from '../zombies.js';
-import { ENEMIES } from '../enemies.js';
-import { LOADOUTS, DAILY_MODS } from '../progression.js';
+import { WEAPONS, RECOIL, FORGED_NAMES, GRENADES, POUCH, GADGETS, SIDEARM_IDS } from './weapons.js';
+import { BUILDERS } from './gunmodels.js';
+import { PERKS, POWERUPS, BOX_POOL } from './game.js';
+import { STATION_KINDS } from './stations.js';
+import { VERMIN } from './vermin.js';
+import { ENEMY_TYPES } from './zombies.js';
+import { ENEMIES } from './enemies.js';
+import { LOADOUTS, DAILY_MODS } from './progression.js';
 import { Registry } from './registry.js';
 
 // Co-op snapshots send an enemy's kind as its index in ENEMY_TYPES, so these

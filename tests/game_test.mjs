@@ -15,7 +15,7 @@ const { WEAPONS, RECOIL, weaponStats, SIDEARM_IDS, GRENADES, POUCH, GADGETS, isM
 const { Throwables } = await import('../js/throwables.js');
 const { Turrets } = await import('../js/turrets.js');
 const { AudioEngine } = await import('../js/audio.js');
-const { Events } = await import('../js/engine/events.js');
+const { Events } = await import('../js/events.js');
 const { KeyBindings, DEFAULT_BINDINGS } = await import('../js/keybinds.js');
 const { LocalSplitInputs, splitViewports } = await import('../js/local_split.js');
 

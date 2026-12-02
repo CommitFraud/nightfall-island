@@ -10,7 +10,7 @@ import { Throwables } from './throwables.js';
 import { Turrets } from './turrets.js';
 import { ZONES, STATIONS, zoneAt } from './layout.js';
 import { ENEMIES, arrivalChance, killBonus } from './enemies.js';
-import { Events } from './engine/events.js';
+import { Events } from './events.js';
 import { STATION_KINDS } from './stations.js';
 
 export const DIFFICULTY = {
