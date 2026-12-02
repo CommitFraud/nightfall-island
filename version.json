@@ -1,6 +1,6 @@
 {
-  "version": "1.12.0",
+  "version": "1.12.1",
   "url": "NightfallIsland.zip",
-  "sha256": "4b29d930a178fb9c23cd7b6a9654bceef356ba81cbe6e67909a6cdca18fb6102",
-  "notes": "Sidearm slot (knife, machete, crowbar), a combat knife issued automatically when the guns run dry, and a grenade pouch: frag, molotov cocktail, acid gas."
+  "sha256": "d6698d9c547f039ec498442aee4e1e557d67120b196925d6e7530d8a2d212968",
+  "notes": "Mouse and keyboard bindings follow Call of Duty: melee E, use F, grenade G, sidearm Q, chat Enter."
 }
