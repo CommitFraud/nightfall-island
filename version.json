@@ -1,6 +1,6 @@
 {
   "version": "1.13.0",
   "url": "NightfallIsland.zip",
-  "sha256": "60520c5d594e5c8ce3478676521369fb909708f1287033da116a8b85435be1f8",
-  "notes": "Key 3 picks which grenade Throw spends (frag, molotov, gas); spiders arrive far more often; thrown grenades show their casing, fuse and a sighted landing arc."
+  "sha256": "a0938f5c3b1ace1a53f17789970117022bcec3c2ee54ce0fceb04e78aacba9dd",
+  "notes": "Key 3 picks which grenade Throw spends; spiders arrive far more often; the throw guide only shows during a committed wind-up; a Sentry Turret is bought at the Gadget Bench and planted on Q."
 }

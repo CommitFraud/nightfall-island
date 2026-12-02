@@ -1,6 +1,6 @@
 self.nightfallRelease = {
   "version": "1.13.0",
-  "revision": "6d3eab8acb4ce329",
+  "revision": "e041ecf825c993e0",
   "assets": [
     "./",
     "manifest.webmanifest",
@@ -57,8 +57,8 @@ self.nightfallRelease = {
     "js/three-license.js",
     "js/three-module.js",
     "js/throwables.js",
-    "js/turrets.js",
     "js/touch.js",
+    "js/turrets.js",
     "js/update.js",
     "js/vermin.js",
     "js/weapons.js",
