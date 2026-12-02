@@ -3,6 +3,7 @@
 // sends snapshots. Everyone else shows puppets and reports their hits and
 // repairs back. Also handles going down and reviving.
 import * as THREE from 'three';
+import { isMelee, GRENADES } from './weapons.js';
 import { mulberry32 } from './noise.js';
 
 const SNAPSHOT_EVERY = 1 / 12;
@@ -298,7 +299,9 @@ export class Coop {
     g.effects.blood(point, dir, killed && part === 'head');
     let points = 10;
     if (killed) {
-      points = (msg.w === 'melee' ? 130 : part === 'head' ? 100 : 60) + (z.type === 'brute' ? 150 : 0);
+      // Closing on a zombie with a sidearm or spending a grenade is the hard
+      // way to take a kill, in co-op exactly as in solo.
+      points = (isMelee(msg.w) || !!GRENADES[msg.w] ? 130 : part === 'head' ? 100 : 60) + (z.type === 'brute' ? 150 : 0);
       g.maybeDrop(z.pos);
     }
     this.net.send({ t: 'award', to: msg.from, points, kill: killed, head: killed && part === 'head', w: msg.w });

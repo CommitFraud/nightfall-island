@@ -19,6 +19,7 @@ export class HUD {
     this.el = {
       round: $('round'), points: $('points'), pops: $('pointPops'), perks: $('perks'),
       weapon: $('weaponName'), ammo: $('ammo'), mag: $('mag'), reserve: $('reserve'), reloadHint: $('reloadHint'),
+      kit: $('kitLine'), sep: document.querySelector('#ammo .sep'),
       health: document.querySelector('#healthBar span'), vignette: $('vignette'), hurt: $('hurtFlash'),
       flash: $('screenFlash'), hit: $('hitmarker'), dmg: $('dmgNums'), prompt: $('prompt'),
       banner: $('banner'), announce: $('announce'), powerups: $('powerups'),
@@ -176,20 +177,31 @@ export class HUD {
     this.put('pu', this.el.powerups, 'html', html);
   }
 
-  setAmmo(name, mag, reserve, magSize, reloading) {
+  // A drawn sidearm has no magazine: the counter goes quiet rather than showing
+  // a discouraging 0 / 0 for a weapon that never runs out.
+  setAmmo(name, mag, reserve, magSize, reloading, melee = false) {
     this.put('wname', this.el.weapon, 'text', name);
-    this.put('mag', this.el.mag, 'text', String(mag));
-    this.put('res', this.el.reserve, 'text', String(reserve));
-    const low = mag <= Math.ceil(magSize * 0.25);
+    // A drawn sidearm has no magazine: the counter goes quiet (and the slash
+    // between the numbers goes with it) rather than showing a discouraging
+    // 0 / 0 for a weapon that never runs out.
+    this.put('mag', this.el.mag, 'text', melee ? '—' : String(mag));
+    this.put('res', this.el.reserve, 'text', melee ? '' : String(reserve));
+    this.put('sep', this.el.sep, 'text', melee ? '' : '/');
+    const low = !melee && mag <= Math.ceil(magSize * 0.25);
     if (this.cache.low !== low) {
       this.cache.low = low;
       this.el.ammo.classList.toggle('low', low);
     }
     let hint = '';
-    if (reloading) hint = 'Reloading…';
+    if (melee) hint = 'No ammo needed';
+    else if (reloading) hint = 'Reloading…';
     else if (mag === 0 && reserve === 0) hint = 'No ammo';
     else if (low && reserve > 0) hint = 'Press R to reload';
     this.put('rh', this.el.reloadHint, 'text', hint);
+  }
+
+  setKit(line) {
+    this.put('kit', this.el.kit, 'text', line);
   }
 
   setCrosshair(spreadPx, visible) {

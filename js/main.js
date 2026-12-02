@@ -501,6 +501,8 @@ const touch = new TouchControls($('touchControls'), {
   aim: (held) => { weapons.ads = held && canAct(); },
   reload: (held) => { if (held && canAct()) weapons.reload(); },
   melee: (held) => { if (held && canAct()) weapons.melee(); },
+  sidearm: (held) => { if (held && canAct()) weapons.sidearmKey(); },
+  throw: (held) => { if (held && canAct()) weapons.throwGrenade(); },
   switch: (held) => { if (held && canAct()) weapons.cycle(1); },
   use: (held) => { if (held && canAct()) game.interact(); }
 });
@@ -594,6 +596,8 @@ function handleMouseAction(action, held, repeat = false) {
   if (action === 'KeyR') weapons.reload();
   if (action === 'KeyE') game.interact();
   if (action === 'KeyV') weapons.melee();
+  if (action === 'KeyB') weapons.sidearmKey();
+  if (action === 'KeyG') weapons.throwGrenade();
   if (action === 'Digit1') weapons.select(0);
   if (action === 'Digit2') weapons.select(1);
 }
@@ -694,7 +698,12 @@ async function warmShaders() {
   // banks and torch flames all start invisible (day, clear sky), so borrow
   // them for the compile and then hand them back.
   const dormant = [world.rainFx.points, game.base?.mist?.[0]?.s, game.base?.torches?.[0]?.flame,
-    game.base?.torches?.[0]?.halo];
+    game.base?.torches?.[0]?.halo,
+    // ...as do the sidearms and the grenade pouch, which only appear once
+    // a round is already running: warming them here is what keeps the first
+    // knife draw or throw of a run from hitching.
+    ...(game.weapons?.sidearmModels ?? []),
+    ...(game.throwables?.probes ?? []).map((p) => p.mesh)];
   const was = dormant.map((o) => o?.visible);
   const restore = () => dormant.forEach((o, i) => { if (o) o.visible = was[i]; });
   dormant.forEach((o) => { if (o) o.visible = true; });
@@ -920,6 +929,8 @@ function handleControllerInput(dt) {
   if (pad.pressed('west')) weapons.reload();
   if (pad.pressed('use')) game.interact();
   if (pad.pressed('melee')) weapons.melee();
+  if (pad.pressed('sidearm')) weapons.sidearmKey();
+  if (pad.pressed('throw')) weapons.throwGrenade();
   if (pad.pressed('swap') || pad.pressed('right')) weapons.cycle(1);
   if (pad.pressed('left')) weapons.cycle(-1);
   smoothedPadLook = controllerLook(pad.look, smoothedPadLook, dt, settings.get('padCurve'),

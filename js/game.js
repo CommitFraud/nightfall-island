@@ -1,10 +1,11 @@
 // Zombie-survival director: rounds, spawning, points, player health, buy
 // stations (weapon crates, the Fortune Crate, perk shrines) and power-ups.
 import * as THREE from 'three';
-import { WEAPONS, buildWeaponModel, weaponStats, FORGED_NAMES } from './weapons.js';
+import { WEAPONS, buildWeaponModel, weaponStats, FORGED_NAMES, GRENADES, isMelee } from './weapons.js';
 import { LOADOUTS, dailyInfo, stream } from './progression.js';
 import { label } from './sprites.js';
 import { Base } from './base.js';
+import { Throwables } from './throwables.js';
 import { ZONES, STATIONS, zoneAt } from './layout.js';
 
 export const DIFFICULTY = {
@@ -70,6 +71,10 @@ export class Game {
     this.base = new Base({ scene, world, tex, audio });
     zombies.base = this.base;
     this.base.listener = player.pos;
+    // The grenade pouch's physics lives here, not in the weapon system: it
+    // damages zombies, tears barricades and leaves a fire in the world, which
+    // is game state, not hand state.
+    this.throwables = new Throwables({ game: this, world, effects, audio, scene, camera });
     this.buildStations();
     this.reset();
   }
@@ -84,6 +89,7 @@ export class Game {
       this.savedTime = null;
     }
     this.run = { shots: 0, hits: 0, limbs: 0, crawlers: 0, melee: 0, boards: 0, gates: 0, forged: 0, time: 0, earned: 0, byWeapon: {} };
+    this.knifeIssued = false;
     this.daily = null;
     this.rng = { spawn: Math.random, box: Math.random, drop: Math.random };
     this.zombies.clear();
@@ -129,6 +135,7 @@ export class Game {
     this.player.setRotation(-0.6, 0.02);
     this.weapons.reset();
     this.weapons.reloadMult = 1;
+    this.throwables.reset();
     for (const s of this.stations) if (s.kind === 'box') this.closeBox(s, true);
     this.hud.setPerks([]);
     this.hud.setRound(0);
@@ -198,7 +205,9 @@ export class Game {
       kills: this.kills,
       headshots: this.headshots,
       accuracy: r.shots ? Math.min(100, Math.round((r.hits / r.shots) * 100)) : 0,
-      favourite: fav ? (fav[0] === 'melee' ? 'Melee' : WEAPONS[fav[0]].name) : '—'
+      // A grenade or a generic swing has no WEAPONS entry of its own, so the
+      // favourite falls back to the pouch name and the old "Melee" label.
+      favourite: fav ? (fav[0] === 'melee' ? 'Melee' : WEAPONS[fav[0]]?.name ?? GRENADES[fav[0]]?.name) : '—'
     };
   }
 
@@ -336,7 +345,10 @@ export class Game {
     const def = WEAPONS[weaponId];
     if (part === 'head' && def && !opts.noHeadMult) dmg *= def.headMult;
     if (part !== 'head' && part !== 'body') dmg *= 0.85; // limbs soak a little less
-    if (this.modId === 'head' && part !== 'head' && weaponId !== 'melee') dmg *= 0.5;    dmg *= this.dmgMult;
+    // The Headhunter daily halves body shots - but not for something that has
+    // no choice: a swing or a blast lands wherever it lands.
+    if (this.modId === 'head' && part !== 'head' && !isMelee(weaponId) && !GRENADES[weaponId]) dmg *= 0.5;
+    dmg *= this.dmgMult;
     if (this.timers.insta > 0) dmg = 1e7;
     if (this.coop && !this.coop.authority) {
       this.coop.reportHit(z, dmg, part, point, dir, weaponId);
@@ -350,9 +362,12 @@ export class Game {
     if (killed) {
       this.kills++;
       if (part === 'head') this.headshots++;
-      if (weaponId === 'melee') this.run.melee++;
+      // Closing on a zombie with a sidearm, or spending a grenade, is worth
+      // more than a shot: it is the hard way to take a kill.
+      const kit = isMelee(weaponId) || !!GRENADES[weaponId];
+      if (isMelee(weaponId)) this.run.melee++;
       this.run.byWeapon[weaponId] = (this.run.byWeapon[weaponId] || 0) + 1;
-      this.addPoints((weaponId === 'melee' ? 130 : part === 'head' ? 100 : 60) + (z.type === 'brute' ? 150 : 0) +
+      this.addPoints((kit ? 130 : part === 'head' ? 100 : 60) + (z.type === 'brute' ? 150 : 0) +
         (this.modId === 'head' && part === 'head' ? 50 : 0));
       if (part === 'head') {
         const up = new THREE.Vector3(0, 1, 0);
@@ -383,11 +398,17 @@ export class Game {
     }
   }
 
-  meleeHit() {
+  // A swing: the held item and its stats. A drawn sidearm reports its own
+  // id, damage and reach; a gun reports the old 'melee' poke.
+  // Returns whether it found a body, so the weapon system can decide whether
+  // the view takes the impact.
+  meleeHit(w, def) {
     const fwd = new THREE.Vector3();
     this.camera.getWorldDirection(fwd);
+    const id = def?.melee ? w.id : 'melee';
+    const reach = def?.melee ? def.reach : 2.1;
     let best = null;
-    let bestD = 2.1;
+    let bestD = reach;
     for (const z of this.zombies.list) {
       if (z.state === 'dead') continue;
       const to = z.pos.clone().sub(this.player.pos);
@@ -399,13 +420,20 @@ export class Game {
       best = z;
       bestD = d;
     }
-    if (best) {
-      const p = best.pos.clone();
-      p.y += 1.2;
-      this.hitZombie(best, 160, 'body', p, fwd, 'melee');
-      this.audio.meleeHit?.();
-      this.player.shake = Math.max(this.player.shake, 0.1);
-    }
+    if (!best) return false;
+    const p = best.pos.clone();
+    p.y += def?.melee ? def.high : 1.2;
+    this.hitZombie(best, def?.melee ? def.damage : 160, 'body', p, fwd, id);
+    this.audio.meleeHit?.(id);
+    this.player.shake = Math.max(this.player.shake, id === 'crowbar' ? 0.24 : 0.1);
+    return true;
+  }
+
+  // Throw the next grenade the pouch has left, from where the player is
+  // looking. The weapon system owns the windup and the counts; this owns
+  // what the item then does.
+  throwGrenade(id) {
+    return this.throwables.throw(id);
   }
 
   damagePlayer(amount, from) {
@@ -718,6 +746,10 @@ export class Game {
     if (s.kind === 'forge') {
       const w = W.current;
       if (W.state === 'forging') return { text: 'The Forge is working…', cost: null };
+      // The Forge upgrades a gun's damage and magazine: a sidearm has neither,
+      // and the grenade pouch is not held, so neither is forgeable.
+      if (!w) return { text: 'Nothing in hand to forge', cost: null };
+      if (weaponStats(w).melee) return { text: 'A sidearm does not take the Forge', cost: null };
       return w.up
         ? { text: `${weaponStats(w).name} is already forged`, cost: null }
         : { text: `Forge your ${weaponStats(w).name} into the ${FORGED_NAMES[w.id]}`, cost: FORGE_PRICE };
@@ -762,7 +794,7 @@ export class Game {
     }
     if (s.kind === 'forge') {
       const w = this.weapons.current;
-      if (w.up || this.weapons.state !== 'idle' || !this.spend(FORGE_PRICE)) return;
+      if (!w || w.up || weaponStats(w).melee || this.weapons.state !== 'idle' || !this.spend(FORGE_PRICE)) return;
       this.weapons.startForge(FORGE_TIME, (d) => {
         this.run.forged++;
         this.hud.announce(d.name.toUpperCase());
@@ -893,6 +925,18 @@ export class Game {
     }
   }
 
+  // The HUD's kit line: what the melee slot and the grenade pouch hold.
+  // Written out in words because "2 / 1" next to a weapon box reads as ammo.
+  kitLine() {
+    const W = this.weapons;
+    const parts = [];
+    if (W.sidearm) parts.push(`${WEAPONS[W.sidearm.id].name} ${W.drawnSidearm ? 'drawn' : 'sheathed'}`);
+    else parts.push('No sidearm');
+    const left = Object.entries(GRENADES).filter(([id]) => W.pouch[id] > 0);
+    parts.push(left.length ? `Pouch: ${left.map(([id, g]) => `${W.pouch[id]} ${g.short}`).join(', ')}` : 'Pouch empty');
+    return parts.join(' · ');
+  }
+
   // --- per-frame -------------------------------------------------------------
   update(dt, roundDt = dt) {
     const P = this.player;
@@ -989,7 +1033,25 @@ export class Game {
       }
     }
 
+    // Out of ammo for everything carried: the fight is not over, so the
+    // combat knife is issued and drawn by itself. It stays out until you
+    // restock at the ammo cache and pick a gun slot again.
+    if (this.state === 'playing' && this.weapons.outOfAmmo()) {
+      if (!this.weapons.sidearm) this.weapons.giveSidearm('knife');
+      if (!this.weapons.drawnSidearm) this.weapons.drawSidearm();
+      if (!this.knifeIssued) {
+        this.knifeIssued = true;
+        this.hud.announce('NO AMMO LEFT — COMBAT KNIFE ISSUED');
+        this.audio.knifeIssue?.();
+      }
+    } else if (this.state === 'playing') {
+      this.knifeIssued = false;
+    }
+
     this.updateStations(dt);
+    // Grenades keep flying, burning and hissing through the restock break too:
+    // a bottle that is still burning at the end of a round stays where it is.
+    this.throwables.update(dt);
     this.base.update(dt, this.round, this.coop?.size || 1);
     this.base.updateTorches(dt, 1 - this.world.day, P.pos);
 
@@ -1028,8 +1090,12 @@ export class Game {
     const w = this.weapons.current;
     if (w) {
       const d = weaponStats(w);
-      this.hud.setAmmo(d.name, w.mag, w.reserve, d.mag, this.weapons.state === 'reloading');
+      this.hud.setAmmo(d.name, w.mag, w.reserve, d.mag, this.weapons.state === 'reloading', d.melee);
     }
+    // One line under the weapon box: what the melee slot and the grenade
+    // pouch are holding, so spending a grenade is visible rather than
+    // something you have to remember.
+    this.hud.setKit(this.kitLine());
     const inRound = this.state === 'playing' && this.intermission <= 0;
     const pressure = inRound ? Math.min(1, this.zombies.aliveCount / 16 + this.round / 40 + (this.lastStand ? 0.3 : 0)) : 0;
     this.audio.setDanger?.(pressure, this.state === 'playing' ? this.health / this.maxHealth : 1);

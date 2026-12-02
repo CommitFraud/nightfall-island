@@ -468,7 +468,86 @@
         await post('/__done', 'done');
         return;
       }
-      if (q.get('shotCrop')) {
+      // --sidearm knife|machete|crowbar: draw a sidearm in the camp and swing
+    // it, so the melee models and the two-handed grip can be looked at.
+    if (q.get('shotSidearm')) {
+      api.step(1, false); // the opening weapon swap has to finish first
+      // A zombie wandering into the foreground photographs as a "wrong
+      // weapon": clear the round's dead so the frame holds only the hands.
+      api.zombies.clear();
+      api.weapons.giveSidearm(q.get('shotSidearm'));
+      api.weapons.drawSidearm();
+      api.step(0.7, false); // the draw is a 0.45 s switch
+      api.weapons.melee();
+      for (let i = 0; i < 20; i++) api.step(1 / 30, i === 12); // mid-swing
+      const vis = Object.entries(api.weapons.models).filter(([, m]) => m.group.visible).map(([k]) => k);
+      const box = (() => {
+        const m = api.weapons.model(api.weapons.current);
+        m.group.updateMatrixWorld(true);
+        const b = new api.THREE.Box3().setFromObject(m.group);
+        // The materials tell which builder actually ran: a knife is steel,
+        // rubber and brass; a pistol is poly, parker, inset and tritium.
+        const mats = [];
+        m.group.traverse((o) => { if (o.isMesh) mats.push(o.material.color ? o.material.color.getHex().toString(16) : 'x'); });
+        return `${b.min.x.toFixed(2)},${b.min.y.toFixed(2)},${b.min.z.toFixed(2)}..`
+          + `${b.max.x.toFixed(2)},${b.max.y.toFixed(2)},${b.max.z.toFixed(2)}`
+          + ` meshes ${mats.length} colours ${[...new Set(mats)].join(',')}`;
+      })();
+      await info(`sidearm asked ${q.get('shotSidearm')}: rack ${api.weapons.sidearm?.id}, drawn ${api.weapons.drawnSidearm},`
+        + ` held ${api.weapons.current.id}, state ${api.weapons.state},`
+        + ` visible models ${vis.join(',')} | ${box}`
+        // Which groups are actually parented where, because the frame said
+        // pistol while the state said crowbar: the render is the arbiter.
+        + ` | root children ${api.weapons.root.children.length}: `
+        + Object.entries(api.weapons.models).map(([k, m]) =>
+            `${k} vis=${m.group.visible} parent=${m.group.parent === api.weapons.root ? 'root' : 'other'}`).join(' '));
+      // --crop reads the surface, so hand it the frame that was just drawn
+      // instead of the reference frame: otherwise a swing or a grenade is
+      // photographed as whatever was on screen before it.
+      snap();
+      await save('shot_kit', snap());
+    }
+    // --throw frag|molotov|gas: spend one named grenade down the look axis
+    // and keep rendering while it flies, lands and works. The pouch is forced
+    // to one of that type so the order of the pouch is not in the way.
+    if (q.get('shotThrow')) {
+      const id = q.get('shotThrow');
+      api.step(1, false); // likewise: a throw is refused mid-swap
+      // The weapon lamp blows out the ground in front of the camera, and an
+      // additive fire inside a saturated pool cannot be seen. Off for this
+      // shot so the grenade's own light and particles are the only ones there.
+      api.weapons.flashlightMode = 'off';
+      api.weapons.pouch = { frag: 0, molotov: 0, gas: 0 };
+      api.weapons.pouch[id] = 1;
+      api.weapons.throwGrenade();
+      // A frag is worth seeing at the blast; a bottle or a canister later,
+      // once it has landed and is doing its work.
+      const frames = id === 'frag' ? 55 : 110;
+      for (let i = 0; i < frames; i++) api.step(1 / 30, i === frames - 1);
+      const it = api.director.throwables.items[0];
+      const p = api.player.pos;
+      const alive = (L) => L.pool.alive.reduce((s, v) => s + v, 0);
+      // Where the live additive particles actually are: a fire that is
+      // simulated but never seen is a depth/position bug, and this says so.
+      const near = (() => {
+        const L = api.effects.layers[1], P = L.pool;
+        let n = 0, sx = 0, sy = 0, sz = 0;
+        for (let i = 0; i < P.capacity; i++) {
+          if (!P.alive[i]) continue;
+          n++; sx += P.x[i]; sy += P.y[i]; sz += P.z[i];
+        }
+        return n ? `${n} particles, mean ${sx / n | 0},${sy / n | 0},${sz / n | 0}` : 'none';
+      })();
+      await info(`threw ${id}: ${api.weapons.pouch[id]} left, live grenades ${api.director.throwables.items.length}`
+        + `, lights lit ${api.director.throwables.lights.filter((f) => f.L.intensity > 0.01).length}`
+        + `, particles additive ${alive(api.effects.layers[1])} normal ${alive(api.effects.layers[0])} | ${near}`
+        + (it ? ` | grenade ${it.pos.x.toFixed(1)},${it.pos.y.toFixed(2)},${it.pos.z.toFixed(1)}`
+          + ` is ${Math.hypot(it.pos.x - p.x, it.pos.z - p.z).toFixed(1)} m away, active ${it.active}`
+          + `, flight ${it.t.toFixed(1)} s, life left ${it.life.toFixed(1)}` : ' | gone'));
+      snap(); // likewise: the crop below must see the grenade, not the reference
+      await save('shot_kit', snap());
+    }
+    if (q.get('shotCrop')) {
         const [x, y, w, h] = q.get('shotCrop').split(',').map(Number);
         const z = Number(q.get('shotZoom') || 3);
         const cc = document.createElement('canvas');

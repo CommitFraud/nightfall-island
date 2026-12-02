@@ -2,6 +2,11 @@ const BUTTONS = {
   south: 0, east: 1, west: 2, use: 3, swap: 5, aim: 6, fire: 7,
   back: 8, menu: 9, sprint: 10, melee: 11, up: 12, down: 13, left: 14, right: 15
 };
+// Kit actions. Left bumper is the free shoulder button, so it throws; the
+// Back/Select button is unused while a round is live, so it draws the sidearm
+// (the same button that means "back" inside a menu).
+BUTTONS.throw = 4;
+BUTTONS.sidearm = 8;
 // Chromium's Windows HID layouts for Xbox Bluetooth and DualSense.
 const WINDOWS_RAW = {
   xbox: [0, 1, 3, 4, 6, 7, null, null, 10, 11, 13, 14],

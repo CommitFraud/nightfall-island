@@ -247,6 +247,110 @@
         api.world.freezeTime = frozen;
         api.world.timeOfDay = tod;
       }
+      // --- the kit: sidearm slot and grenade pouch ---------------------------------
+      // Everything here runs through the controller bindings a player would
+      // use (Back draws the sidearm, Left bumper throws the next grenade), so
+      // the wiring and the mechanics are both under test.
+      {
+        const G = api.director, W = api.weapons, T = api.THREE;
+        const where = api.player.pos.clone();
+        const frozen = api.world.freezeTime, tod = api.world.timeOfDay;
+        const guns = W.inventory.length;
+        api.world.freezeTime = true;
+        api.world.timeOfDay = 0.78;
+        api.player.pos.set(0, api.world.getHeight(0, 0), 0);
+        api.player.eyeFloor = api.player.pos.y;
+        api.player.setRotation(0.7, 0);
+        step(0.3);
+        const fwd = api.camera.getWorldDirection(new T.Vector3());
+        const inFront = (d) => api.zombies.spawn(api.player.pos.x + fwd.x * d,
+          api.player.pos.z + fwd.z * d, { health: 1e9, speed: 0, type: 'walker', damage: 0 });
+
+        press(8); // the sidearm key: issue and draw a knife
+        check(W.sidearm?.id === 'knife' && W.drawnSidearm, 'The sidearm key did not draw a combat knife');
+        check(W.inventory.length === guns, 'The melee slot displaced one of the guns');
+        step(0.6); // the draw is a 0.45 s switch, not an instant swap
+        check(W.current.id === 'knife' && W.def.melee, 'The held item is not the sidearm');
+        check(W.state === 'idle', 'The draw never settled');
+
+        // Reach is the difference between the sidearms: a crowbar bites where
+        // a knife cannot. The counters only move on a kill, so this one gets
+        // a body that can actually die.
+        W.giveSidearm('crowbar');
+        step(0.6);
+        let bar = api.zombies.spawn(api.player.pos.x + fwd.x * 1.7, api.player.pos.z + fwd.z * 1.7,
+          { health: 200, speed: 0, type: 'walker', damage: 0 });
+        W.melee();
+        step(1.0);
+        check(bar.state === 'dead', 'A crowbar swing did not take the kill it was on top of');
+        check(G.run.melee > 0 && G.run.byWeapon.crowbar > 0, 'A crowbar kill is not tracked as a sidearm hit');
+        api.zombies.clear();
+        W.giveSidearm('knife');
+        step(0.3);
+        let far = inFront(1.9);
+        const farBefore = far.health;
+        W.melee();
+        step(1.0);
+        check(far.health === farBefore, 'A knife out-reached its own reach');
+        api.zombies.clear();
+
+        // The grenade pouch spends in order, and none of it can touch the
+        // player: a frag detonated at the thrower's own feet hurts nothing.
+        W.drawSidearm(false);
+        step(0.6); // stowing the sidearm is a swap: throwing mid-swap is refused
+        const health = G.health;
+        api.player.pitch = -1.25; // straight down at the feet
+        step(0.1);
+        check(W.pouch.frag === 2, 'A run does not start with two frags');
+        press(4); // throw
+        check(W.pouch.frag === 1 && W.state === 'throwing', 'The throw key did not spend a frag');
+        step(4);
+        check(G.throwables.items.length === 0, 'The frag is still flying long after its fuse');
+        check(G.health === health, 'A grenade damaged the player who threw it');
+        api.player.pitch = 0;
+        step(0.3);
+
+        // The rest of the pouch works on a radius and a timer. A level throw
+        // carries about 13 m and the exact landing depends on the ground, so
+        // the zombies stand in a line down the throw axis: whichever item
+        // lands, something is close enough to be affected.
+        W.pouch = { frag: 0, molotov: 1, gas: 1 };
+        const row = [3, 6, 9, 12, 15].map((d) => inFront(d));
+        const damaged = () => row.reduce((s, z) => s + (1e9 - z.health), 0);
+        press(4);
+        step(8);
+        check(W.pouch.molotov === 0, 'The throw after the frags did not take a molotov');
+        const burned = damaged();
+        check(burned > 0, 'The molotov burned nothing in the line');
+        press(4);
+        step(8);
+        check(W.pouch.gas === 0, 'The throw after the molotov did not take the acid gas');
+        check(damaged() > burned, 'The acid gas did not choke anything in the line');
+        // The gas is still choking the line at this point (its canister runs
+        // long), so the empty-pouch check is about items, not damage.
+        const live = G.throwables.items.length;
+        press(4);
+        step(0.2);
+        check(W.pouch.frag === 0 && W.pouch.molotov === 0 && W.pouch.gas === 0,
+          'An empty pouch kept throwing grenades');
+        check(G.throwables.items.length === live, 'An empty throw put a grenade in the world');
+
+        // Everything dry: the knife is issued on its own, and swinging it
+        // still burns no ammo.
+        for (const w of W.inventory) { w.mag = 0; w.reserve = 0; }
+        W.drawSidearm(false);
+        step(0.2);
+        check(W.drawnSidearm && W.sidearm.id === 'knife', 'A dry player was never issued a knife');
+        const shots = G.run.shots;
+        W.triggerPressed = true;
+        step(0.2);
+        check(G.run.shots === shots, 'Swinging a sidearm counts as a shot');
+        W.refillAll();
+        api.zombies.clear();
+        api.player.pos.copy(where);
+        api.world.freezeTime = frozen;
+        api.world.timeOfDay = tod;
+      }
       const standing = api.camera.position.y;
       press(1); step(0.24);
       check(api.player.crouched && api.camera.position.y < standing - 0.4, 'B did not lower the player into crouch');

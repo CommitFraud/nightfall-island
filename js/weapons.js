@@ -2,7 +2,7 @@
 // WeaponSystem that handles firing (hitscan + plasma projectiles), recoil,
 // aim-down-sights, reloading, switching, melee and the weapon flashlight.
 import * as THREE from 'three';
-import { buildGun, updateArms, gunMaterials, pulseForged } from './gunmodels.js';
+import { buildGun, updateArms, gunMaterials, pulseForged, buildThrowable } from './gunmodels.js';
 
 // spread / adsSpread: cone half-angle in radians. adsSpeed: how fast the
 // sights come up (higher = snappier). Recoil lives in RECOIL below.
@@ -52,6 +52,49 @@ Object.assign(WEAPONS, {
   sentinel: { ...WEAPONS.rifle, name: 'Sentinel Patrol Carbine', damage: 91, rpm: 360, auto: false, mag: 18, reserve: 108, price: 1600, sound: 'sentinel' },
   surveyor: { ...WEAPONS.dmr, name: 'Surveyor Precision Rifle', damage: 230, rpm: 125, mag: 5, reserve: 40, range: 250, price: 2100, sound: 'surveyor' }
 });
+
+// --- sidearms: the melee rack ----------------------------------------------------------
+// Melee weapons live in a third slot that never displaces a gun: drawing one
+// leaves both guns equipped, so a knife can come out without giving up the
+// rifle on your back. They carry no ammo (`mag`/`reserve` stay 0) and are
+// issued free rather than bought, which is why none of them has a price.
+// reach: the swing's search radius in metres; windup: the length of the swing;
+// high: the height on the target the weapon bites at (a knife at the gut, a
+// crowbar at the chest).
+Object.assign(WEAPONS, {
+  knife: {
+    name: 'Combat Knife', damage: 145, melee: true, reach: 1.6, windup: 0.34, high: 1.1,
+    mag: 0, reserve: 0, rpm: 150, auto: false, reload: 0, spread: 0, adsSpread: 0,
+    pellets: 1, range: 0, headMult: 1, zoom: 1, adsSpeed: 26, price: 0, sound: 'knife'
+  },
+  machete: {
+    name: 'Riot Machete', damage: 235, melee: true, reach: 2.05, windup: 0.44, high: 1.3,
+    mag: 0, reserve: 0, rpm: 120, auto: false, reload: 0, spread: 0, adsSpread: 0,
+    pellets: 1, range: 0, headMult: 1, zoom: 1, adsSpeed: 22, price: 0, sound: 'machete'
+  },
+  crowbar: {
+    name: 'Iron Crowbar', damage: 340, melee: true, reach: 1.8, windup: 0.56, high: 1.45,
+    mag: 0, reserve: 0, rpm: 95, auto: false, reload: 0, spread: 0, adsSpread: 0,
+    pellets: 1, range: 0, headMult: 1, zoom: 1, adsSpeed: 18, price: 0, sound: 'crowbar'
+  }
+});
+export const SIDEARM_IDS = ['knife', 'machete', 'crowbar'];
+
+// The grenade pouch: what every run starts with, in the order a press of
+// Throw spends them. Blast damage is done at the zombie, never at the thrower.
+export const GRENADES = {
+  frag: { name: 'Frag Grenade', short: 'frag', fuse: 1.5, radius: 7.5, damage: 330 },
+  molotov: { name: 'Molotov Cocktail', short: 'molotov', radius: 3.4, damage: 85, burn: 12 },
+  gas: { name: 'Acid Gas Grenade', short: 'gas', radius: 5, damage: 60, burn: 15 }
+};
+export const POUCH = { frag: 2, molotov: 2, gas: 1 };
+
+// Melee kills are scored differently (you have to close on them), and the
+// generic gun-butt swing has always reported itself as 'melee'.
+export function isMelee(id) {
+  return id === 'melee' || !!WEAPONS[id]?.melee;
+}
+
 
 // --- forge upgrades ------------------------------------------------------------------
 // Forging increases damage and magazine size and speeds up reloads.
@@ -106,7 +149,13 @@ export const RECOIL = {
 Object.assign(RECOIL, {
   marshal: { ...RECOIL.pistol, up: 2.9 }, courier: { ...RECOIL.smg, up: 0.8 },
   breach: { ...RECOIL.shotgun, up: 3.1 }, sentinel: { ...RECOIL.rifle, up: 1.3 },
-  surveyor: { ...RECOIL.dmr, up: 3.4 }
+  surveyor: { ...RECOIL.dmr, up: 3.4 },
+  // A landed swing: the heavier the head, the more the view takes the impact.
+  // `back`/`rise` are the weapon stopping against the target instead of
+  // recoiling away from it, so they read as a check rather than a kick.
+  knife: { up: 0.4, side: 0.3, drift: 0, first: 1, keep: 0.4, back: 0.02, rise: 0.05, roll: 0.02, shake: 0.14 },
+  machete: { ...RECOIL.knife, up: 1.0, back: 0.03, rise: 0.09, shake: 0.22 },
+  crowbar: { ...RECOIL.knife, up: 1.7, side: 0.5, back: 0.05, rise: 0.14, roll: 0.05, shake: 0.34 }
 });
 export const CHAMBERED = new Set(['pistol', 'smg', 'rifle', 'dmr', 'marshal', 'courier', 'sentinel', 'surveyor']);
 const DEG = Math.PI / 180;
@@ -319,6 +368,19 @@ export class WeaponSystem {
     this.boltGeo = new THREE.SphereGeometry(0.09, 10, 8);
     this.boltMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.2, 6, 2), fog: false });
 
+    // --- the kit beyond the two guns ------------------------------------------
+    // `sidearm` is the melee rack in its own slot (drawing it never displaces
+    // a gun), and `pouch` counts the grenades every run starts with. Both live
+    // here rather than in the inventory so buying, reloading and the Forge keep
+    // seeing exactly two weapons.
+    this.sidearm = null;
+    this.drawnSidearm = false;
+    this.pouch = { ...POUCH };
+    // The three sidearms are built up front and left invisible: the first
+    // draw of a round would otherwise pay for their shaders mid-fight (the
+    // warm-up pass in main.js compiles what is listed here).
+    this.sidearmModels = SIDEARM_IDS.map((id) => this.model({ id, up: false }).group);
+
     this._v = new THREE.Vector3();
     this._o = new THREE.Vector3();
     this._d = new THREE.Vector3();
@@ -327,7 +389,7 @@ export class WeaponSystem {
   }
 
   get current() {
-    return this.inventory[this.index];
+    return this.drawnSidearm && this.sidearm ? this.sidearm : this.inventory[this.index];
   }
 
   // Viewmodel-space point -> world point on the same screen pixel (the two
@@ -407,10 +469,11 @@ export class WeaponSystem {
   }
 
   // The forge takes the held weapon for a few seconds and hands it back
-  // upgraded and fully loaded.
+  // upgraded and fully loaded. A sidearm has nothing to upgrade or load, so
+  // it stays out of the forge's reach.
   startForge(duration, onDone) {
     const w = this.current;
-    if (!w || w.up || this.state === 'forging') return false;
+    if (!w || w.up || this.state === 'forging' || weaponStats(w).melee) return false;
     this.state = 'forging';
     this.stateT = 0;
     this.stateDur = duration;
@@ -432,11 +495,89 @@ export class WeaponSystem {
     this.index = 0;
     this.state = 'idle';
     this.reloadMult = 1;
+    // a new run starts with an empty melee slot and a fresh grenade pouch
+    this.sidearm = null;
+    this.drawnSidearm = false;
+    this.pouch = { ...POUCH };
     this.give('pistol');
   }
 
   owns(id) {
     return this.inventory.some((w) => w.id === id);
+  }
+
+  // --- the melee rack ---------------------------------------------------------
+  // Issued, not bought: the knife comes out on its own when the guns run dry
+  // (see Game.update), and the rack cycles through the sidearms without
+  // touching which gun is held.
+  giveSidearm(id) {
+    if (!SIDEARM_IDS.includes(id)) return false;
+    this.sidearm = { id, up: false };
+    return true;
+  }
+
+  cycleSidearm() {
+    if (!this.sidearm) return this.giveSidearm(SIDEARM_IDS[0]);
+    const i = SIDEARM_IDS.indexOf(this.sidearm.id);
+    this.giveSidearm(SIDEARM_IDS[(i + 1) % SIDEARM_IDS.length]);
+    if (this.drawnSidearm) {
+      this.armView();
+      this.audio.weaponSwitch?.();
+    }
+    return true;
+  }
+
+  drawSidearm(on = true) {
+    if (!this.sidearm || this.state === 'forging') return false;
+    if (this.drawnSidearm === !!on) return false;
+    this.drawnSidearm = !!on;
+    this.armView();
+    this.audio.weaponSwitch?.();
+    return true;
+  }
+
+  // The sidearm key: the first press issues and draws a knife, further
+  // presses rotate the rack. Picking a gun slot (1 / 2) is what stows it.
+  sidearmKey() {
+    if (!this.sidearm) {
+      this.giveSidearm(SIDEARM_IDS[0]);
+      this.drawSidearm();
+      return;
+    }
+    if (!this.drawnSidearm) {
+      this.drawSidearm();
+      return;
+    }
+    this.cycleSidearm();
+  }
+
+  // Every equipped gun dry and nothing to reload: the fight is not over, so
+  // the knife is issued and drawn automatically.
+  outOfAmmo() {
+    return this.inventory.every((w) => w.mag + w.reserve <= 0);
+  }
+
+  // --- the grenade pouch ------------------------------------------------------
+  // One press spends the next grenade in the pouch, in frag/molotov/gas order,
+  // so the pouch reads in the HUD is enough to know what you are about to get.
+  throwGrenade() {
+    if (this.state === 'throwing' || this.state === 'switching' || this.state === 'forging') return null;
+    const id = Object.keys(GRENADES).find((k) => this.pouch[k] > 0);
+    if (!id) {
+      this.audio.deny?.();
+      return null;
+    }
+    this.pouch[id]--;
+    this.state = 'throwing';
+    this.stateT = 0;
+    this.stateDur = 0.62;
+    this.thrown = id;
+    // the grenade leaves the hand a quarter second in: the windup is what
+    // makes it read as a throw instead of a drop
+    this.throwAt = 0.26;
+    this.threw = false;
+    this.audio.throwOut?.();
+    return id;
   }
 
   // Adds a weapon (max 2 carried; replaces the held one) or refills its ammo.
@@ -467,6 +608,15 @@ export class WeaponSystem {
     if (i < 0 || i >= this.inventory.length) return;
     if (!force && (i === this.index || this.state === 'switching' || this.state === 'forging')) return;
     this.index = i;
+    // Picking a gun slot puts the sidearm away: you cannot hold both.
+    this.drawnSidearm = false;
+    this.armView();
+    this.audio.weaponSwitch?.();
+  }
+
+  // Swap which item is in the hands and start the raise. Shared by the gun
+  // slots, drawing the sidearm and rotating the melee rack.
+  armView() {
     for (const [id, m] of Object.entries(this.models)) m.group.visible = false;
     const m = this.model(this.current);
     m.group.visible = true;
@@ -474,7 +624,6 @@ export class WeaponSystem {
     this.state = 'switching';
     this.stateT = 0;
     this.stateDur = 0.45 * (this.reloadMult < 1 ? 0.6 : 1);
-    this.audio.weaponSwitch?.();
   }
 
   cycle(dir) {
@@ -486,6 +635,8 @@ export class WeaponSystem {
     const w = this.current;
     const d = this.def;
     if (!w || this.state !== 'idle' || w.reserve <= 0) return;
+    // A sidearm has no magazine; there is nothing to do but get closer.
+    if (d.melee) return;
     // A round stays chambered on a tactical reload: capacity is mag + 1.
     const chambered = CHAMBERED.has(w.id) && w.mag > 0;
     const capacity = d.mag + (chambered ? 1 : 0);
@@ -508,13 +659,17 @@ export class WeaponSystem {
     }
   }
 
+  // A swing. With a sidearm drawn the windup comes from the weapon (a crowbar
+  // rolls slower than a knife); with a gun held it stays the short gun-butt
+  // poke, which is what `melee` reports as when it connects.
   melee() {
-    if (this.state === 'melee' || this.state === 'switching' || this.state === 'forging') return;
+    if (this.state === 'melee' || this.state === 'switching' || this.state === 'forging' || this.state === 'throwing') return;
+    const d = this.def;
     this.state = 'melee';
     this.stateT = 0;
-    this.stateDur = 0.5;
+    this.stateDur = d?.melee ? d.windup : 0.5;
     this.meleeHit = false;
-    this.audio.swish?.();
+    this.audio.swish?.(d?.melee ? d.id : null);
   }
 
   // Direction from the camera with a random cone of `spread` radians.
@@ -548,6 +703,14 @@ export class WeaponSystem {
   fire() {
     const w = this.current;
     const d = this.def;
+    // A drawn sidearm: the fire button swings it. That is how the automatic
+    // knife works when everything else has run dry - you keep shooting and
+    // you keep hitting.
+    if (d?.melee) {
+      this.cooldown = 60 / d.rpm;
+      this.melee();
+      return;
+    }
     if (w.mag <= 0) {
       this.audio.emptyClick?.();
       this.cooldown = 0.25;
@@ -678,6 +841,25 @@ export class WeaponSystem {
     this.vmRoll.v += (Math.random() - 0.3) * r.roll * 30;
   }
 
+  // A landed swing takes the same impulse through the view and the arms as a
+  // shot, but through its own springs: it must not touch the gun's burst
+  // pattern (a knife swing between shots would otherwise shift where the next
+  // round lands).
+  applyMeleeRecoil(id) {
+    const r = RECOIL[id];
+    if (!r) return;
+    const p = this.player;
+    this.camP.x += r.up * DEG * 0.4;
+    this.camP.v += r.up * DEG * 7;
+    this.camY.x += (Math.random() - 0.5) * r.side * DEG;
+    this.camY.v += (Math.random() - 0.5) * r.side * DEG * 12;
+    p.shake = Math.max(p.shake, r.shake * 0.8);
+    // the weapon checks against the target instead of kicking clear of it
+    this.vmBack.v -= r.back * 26;
+    this.vmRise.v -= r.rise * 18;
+    this.vmRoll.v += (Math.random() - 0.5) * r.roll * 30;
+  }
+
   updateBolts(dt) {
     for (let i = this.bolts.length - 1; i >= 0; i--) {
       const b = this.bolts[i];
@@ -735,8 +917,10 @@ export class WeaponSystem {
     p.aiming = this.ads && input.enabled;
     if (this.trigger && input.enabled) p.sprintBlock = Math.max(p.sprintBlock, 0.3);
     const sprinting = p.running && p.planarSpeed > 3 && p.grounded;
-    this.sprintT = THREE.MathUtils.damp(this.sprintT, sprinting && this.state !== 'melee' ? 1 : 0, sprinting ? 10 : 22, dt);
-    const wantAds = this.ads && this.state !== 'reloading' && this.state !== 'melee' && this.state !== 'forging';
+    this.sprintT = THREE.MathUtils.damp(this.sprintT, sprinting && this.state !== 'melee' && this.state !== 'throwing' ? 1 : 0, sprinting ? 10 : 22, dt);
+    // A knife has no sight picture: aiming is ignored while the sidearm is out.
+    const wantAds = this.ads && this.state !== 'reloading' && this.state !== 'melee'
+      && this.state !== 'forging' && this.state !== 'throwing' && !d.melee;
     this.adsT = THREE.MathUtils.damp(this.adsT, wantAds ? 1 : 0, d.adsSpeed || 15, dt);
     if (this.adsT > 0.995) this.adsT = 1;
     if (this.adsT < 0.005) this.adsT = 0;
@@ -761,9 +945,17 @@ export class WeaponSystem {
         }
         if (this.stateT >= this.stateDur) this.state = 'idle';
       } else if (this.state === 'melee') {
-        if (!this.meleeHit && this.stateT > 0.12) {
+        if (!this.meleeHit && this.stateT > this.stateDur * 0.35) {
           this.meleeHit = true;
-          this.game?.meleeHit();
+          // The game answers whether the swing found a body; only a connect
+          // earns the jolt, so swinging at air stays weightless.
+          if (this.game?.meleeHit(w, d)) this.applyMeleeRecoil(w.id);
+        }
+        if (this.stateT >= this.stateDur) this.state = 'idle';
+      } else if (this.state === 'throwing') {
+        if (!this.threw && this.stateT >= this.throwAt) {
+          this.threw = true;
+          this.game?.throwGrenade(this.thrown);
         }
         if (this.stateT >= this.stateDur) this.state = 'idle';
       } else if (this.state === 'switching' && this.stateT >= this.stateDur) {
@@ -831,6 +1023,16 @@ export class WeaponSystem {
     // cant, which also swings the stock out of frame. Square when aiming.
     const hipK = 1 - this.adsT;
     g.rotation.set(0.02 * hipK, 0.08 * hipK, 0.04 * hipK);
+    if (d.melee) {
+      // A blade or a bar held dead level shows the width of its own edge: tilt
+      // the working end up and cant it in, so the silhouette that reads is the
+      // flat of the blade (or the bar's length) rather than a dark stick.
+      g.rotation.x -= 0.4 * hipK;
+      g.rotation.y += 0.25 * hipK;
+      g.rotation.z -= 0.12 * hipK;
+      g.position.x -= 0.04;
+      g.position.z += 0.06;
+    }
     // Sway/bob shrink almost to nothing when aiming so the sights stay
     // centred on the crosshair point.
     const steady = (1 - this.adsT * 0.92) * (p.crouched ? 0.55 : 1);
@@ -883,6 +1085,21 @@ export class WeaponSystem {
       g.position.z -= s * 0.12;
       g.rotation.y -= s * 0.9;
       g.rotation.z -= s * 0.6;
+      // a sidearm swing leads with the elbow and finishes across the body
+      if (d.melee) {
+        g.rotation.x += s * (d.melee ? 0.35 * (d.windup / 0.4) : 0);
+        g.position.y -= s * 0.04;
+      }
+    } else if (this.state === 'throwing') {
+      // Cock the arm back over the shoulder, then follow through downward as
+      // the grenade leaves the hand.
+      const wind = Math.min(1, this.stateT / this.throwAt);
+      const follow = this.stateT < this.throwAt ? 0 : Math.min(1, (this.stateT - this.throwAt) / (this.stateDur - this.throwAt));
+      g.position.x -= wind * 0.14 - follow * 0.06;
+      g.position.y += wind * 0.10 - follow * 0.16;
+      g.position.z += wind * 0.10 - follow * 0.2;
+      g.rotation.x += -wind * 0.7 + follow * 1.3;
+      g.rotation.z -= wind * 0.35;
     }
 
     // Magnified scope: once the rifle is at the eye, swap the 3D model for the
@@ -890,8 +1107,27 @@ export class WeaponSystem {
     this.scoped = (m.id === 'dmr' || m.id === 'surveyor') && this.adsT > 0.85 && (this.state === 'idle' || this.state === 'melee');
     g.visible = !this.scoped;
 
+    // The grenade rides in the right hand through the windup and is gone the
+    // moment it leaves, whichever model happens to be held.
+    if (m.handR) this.heldGrenade(m, this.thrown, this.state === 'throwing' && this.stateT < this.throwAt);
+
     this.animateParts(m, w, d, dt, k);
     updateArms(m);
+  }
+
+  // A grenade in the throwing hand. These are the display models (no arms),
+  // parented to the hand so they ride the windup; the geometry for each type
+  // is built once and reused, so a throw never costs a shader compile.
+  heldGrenade(m, id, show) {
+    m.grenadeMeshes || (m.grenadeMeshes = {});
+    if (show && id && !m.grenadeMeshes[id]) {
+      const g = buildThrowable(id);
+      g.position.set(0.015, -0.02, -0.035);
+      g.rotation.set(0.35, 0, 0.8);
+      m.handR.add(g);
+      m.grenadeMeshes[id] = g;
+    }
+    for (const [key, mesh] of Object.entries(m.grenadeMeshes)) mesh.visible = show && key === id;
   }
 
   // Slide/bolt cycling, shotgun pump, magazine swap with the left hand,

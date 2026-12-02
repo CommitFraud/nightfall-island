@@ -923,8 +923,133 @@ function dmr(g, M) {
   };
 }
 
+// --- sidearms: the melee rack ---------------------------------------------------
+// Held the way a hatchet is held: the grip is angled like a pistol grip so the
+// existing hand rig wraps it, and the working end runs forward along -Z. The
+// three specs also carry the stacked off-hand that makes a two-handed swing
+// read, which is where a machete or crowbar gets its weight.
+function knife(g, M) {
+  // clip-point blade 0.21 m, ground edge, leather-wrapped grip, low guard
+  add(g, side([[0.006, 0.045], [-0.08, 0.046], [-0.17, 0.042], [-0.205, 0.030],
+    [-0.196, 0.0255], [-0.06, 0.0265], [0.006, 0.028]], 0.0034, 0.0006), M.steel);
+  add(g, rbox(0.0038, 0.006, 0.13, 0.0008), M.inset, [0, 0.0375, -0.075]); // fuller
+  add(g, rbox(0.0075, 0.026, 0.009, 0.002), M.black, [0, 0.034, 0.008]); // guard
+  add(g, rbox(0.009, 0.012, 0.011, 0.0025), M.brass, [0, 0.032, 0.017]); // bolster
+  // wrapped grip: four stacks of leather with a lanyard pommel
+  for (let i = 0; i < 5; i++) {
+    add(g, rbox(0.026 - (i === 4 ? 0.004 : 0), 0.0105, 0.0115, 0.0035), M.rubber,
+      [0, 0.026 - i * 0.0112, 0.024 + i * 0.0075]);
+  }
+  add(g, rbox(0.022, 0.008, 0.009, 0.003), M.black, [0, -0.03, 0.06]);
+  return {
+    muzzle: [0, 0.036, -0.205], sightY: 0.046, hipZ: -0.30, adsZ: -0.28,
+    grip: { pos: [0, 0.024, 0.03], rx: -0.28, gw: 0.013, gd: 0.021 },
+    support: { type: 'stack', pos: [-0.002, -0.012, 0.056], rx: -0.3, gw: 0.022, gd: 0.03 },
+    elbows: { r: [0.13, -0.25, 0.22], l: [-0.14, -0.26, 0.24] }
+  };
+}
+
+function machete(g, M) {
+  // 0.44 m brush blade with a heavy false edge and a slight belly
+  add(g, side([[0.006, 0.06], [-0.12, 0.062], [-0.3, 0.056], [-0.425, 0.038],
+    [-0.415, 0.022], [-0.28, 0.018], [-0.06, 0.02], [0.006, 0.024]], 0.0045, 0.0008), M.steel);
+  add(g, side([[0.006, 0.056], [-0.3, 0.052], [-0.408, 0.036], [-0.4, 0.033],
+    [-0.28, 0.045], [0.006, 0.048]], 0.0052, 0.0004), M.parker); // false edge
+  add(g, rbox(0.005, 0.008, 0.3, 0.001), M.inset, [0, 0.04, -0.18]); // filework groove
+  // machete knife: guard, ring-free grip and a riveted scale
+  add(g, rbox(0.009, 0.03, 0.011, 0.0025), M.black, [0, 0.04, 0.012]); // guard
+  add(g, side([[0.006, 0.046], [0.016, 0.044], [0.024, -0.01], [0.01, -0.062],
+    [-0.012, -0.06], [-0.006, 0.01], [0.004, 0.042]], 0.024, 0.004), M.wood);
+  for (let i = 0; i < 2; i++) add(g, zcyl(0.0035, 0.026, 10), M.brass, [0, -0.006 - i * 0.032, 0.02 + i * 0.012], [0, 0, Math.PI / 2]);
+  add(g, rbox(0.026, 0.008, 0.012, 0.003), M.black, [0, -0.068, -0.006]); // pommel
+  return {
+    muzzle: [0, 0.04, -0.425], sightY: 0.062, hipZ: -0.42, adsZ: -0.34,
+    grip: { pos: [0, 0.02, 0.018], rx: -0.42, gw: 0.015, gd: 0.024 },
+    support: { type: 'stack', pos: [-0.002, -0.02, 0.046], rx: -0.45, gw: 0.023, gd: 0.031 },
+    elbows: { r: [0.14, -0.26, 0.2], l: [-0.16, -0.27, 0.2] }
+  };
+}
+
+function crowbar(g, M) {
+  // 0.66 m forged bar held mid-length: chisel tip forward, cloned claw
+  // behind, all of it one hex-ish taper with a worn edge on the flat
+  const shaft = (r, len, z) => {
+    const s = add(g, lathe([[0, 0], [r, 0.004], [r, len], [0, len]], 6), M.steel, [0, 0, z], [Math.PI / 2, 0, 0]);
+    return s;
+  };
+  shaft(0.014, 0.42, -0.30);
+  shaft(0.014, 0.24, 0.02);
+  // worn brighter along the working faces
+  for (let i = 0; i < 9; i++) add(g, rbox(0.0032, 0.0028, 0.03, 0.0008), M.white, [0.0135, 0, -0.28 - i * 0.036]);
+  // chisel tip: the bar flattens and comes to an edge
+  add(g, side([[0, 0.016], [-0.055, 0.005], [-0.06, -0.005], [0, -0.016]], 0.026, 0.002), M.steel, [0, 0, -0.72]);
+  // claw: the fork bends back and drops, both ends pulled flat
+  const claw = keep(new THREE.Group());
+  claw.position.set(0, 0, 0.26);
+  add(claw, side([[0, 0.014], [0.06, 0.02], [0.14, 0.006], [0.2, -0.026], [0.19, -0.034],
+    [0.13, -0.008], [0.06, 0.008], [0, -0.014]], 0.024, 0.002), M.steel);
+  add(claw, side([[0.075, 0.012], [0.14, 0.002], [0.19, -0.03], [0.178, -0.034], [0.13, -0.004], [0.075, 0.0]], 0.025, 0.0012), M.inset);
+  claw.rotation.x = 0.22;
+  g.add(claw);
+  add(g, rbox(0.03, 0.03, 0.012, 0.004), M.rubber, [0, 0, 0.01]); // grip tape under the hand
+  return {
+    muzzle: [0, 0, -0.76], sightY: 0.02, hipZ: -0.34, adsZ: -0.3,
+    // an inline hold: the wrist rolls so the fist wraps the bar itself
+    grip: { pos: [0, 0, 0.03], rx: -1.4, gw: 0.016, gd: 0.021 },
+    support: { type: 'stack', pos: [0, 0, 0.075], rx: -1.4, gw: 0.024, gd: 0.03 },
+    elbows: { r: [0.15, -0.27, 0.22], l: [-0.17, -0.28, 0.26] }
+  };
+}
+
+// --- thrown items ------------------------------------------------------------
+// The grenade pouch's models. Same material set as the guns so the first
+// throw of a round cannot cost a shader compile; display copies only (no
+// arms, nothing animated), reused in the hand and in the air.
+function fragBody(g, M) {
+  add(g, lathe([[0, 0], [0.032, 0.004], [0.036, 0.02], [0.036, 0.058], [0.03, 0.068],
+    [0.018, 0.07], [0.018, 0.078], [0, 0.078]], 14), M.olive, [0, 0, 0], [Math.PI / 2, 0, 0]);
+  add(g, zcyl(0.019, 0.012, 12), M.black, [0, 0, -0.04]); // fuse cap
+  add(g, torus(0.036, 0.0035, Math.PI * 2, 18), M.steel, [0, 0.028, 0], [Math.PI / 2, 0, 0]);
+  for (const a of [0.9, -0.9]) add(g, rbox(0.004, 0.002, 0.02, 0.0008), M.steel, [Math.sin(a) * 0.036, Math.cos(a) * 0.036, 0.028], [0, 0, a]);
+  add(g, rbox(0.0075, 0.0016, 0.0016, 0.0005), M.red, [0, 0.037, -0.014]); // lever band
+}
+
+function molotovBody(g, M) {
+  // a bottle with a rag wick: glass, a neck, and the cloth stuffed in the mouth
+  add(g, lathe([[0, 0], [0.031, 0.002], [0.033, 0.05], [0.031, 0.1], [0.019, 0.118],
+    [0.015, 0.15], [0.017, 0.166], [0.014, 0.168], [0, 0.168]], 14), M.glass, [0, 0, 0], [Math.PI / 2, 0, 0]);
+  add(g, lathe([[0, 0.004], [0.028, 0.012], [0.029, 0.09], [0.012, 0.11]], 12), M.rubber, [0, 0, 0], [Math.PI / 2, 0, 0]); // liquid
+  add(g, lathe([[0, 0], [0.013, 0.006], [0.009, 0.03], [0.011, 0.05], [0.004, 0.052]], 8), M.white, [0, 0, -0.16], [Math.PI / 2, 0, 0]); // rag
+  add(g, zcyl(0.0145, 0.008, 12), M.black, [0, 0, 0.164]);
+}
+
+function gasBody(g, M) {
+  // a flat green canister with a lever handle and a perforated band
+  add(g, zcyl(0.044, 0.09, 16), M.pad, [0, 0, 0], [Math.PI / 2, 0, 0]);
+  add(g, zcyl(0.046, 0.014, 16), M.black, [0, 0, -0.038], [Math.PI / 2, 0, 0]);
+  add(g, zcyl(0.046, 0.014, 16), M.black, [0, 0, 0.038], [Math.PI / 2, 0, 0]);
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2;
+    add(g, new THREE.CircleGeometry(0.0035, 6), M.inset, [Math.cos(a) * 0.0451, Math.sin(a) * 0.0451, -0.02], [0, 0, a]);
+  }
+  add(g, rbox(0.05, 0.006, 0.012, 0.002), M.steel, [0.03, 0.05, 0]); // bail handle
+  add(g, lathe([[0, 0], [0.012, 0.004], [0.012, 0.016], [0, 0.016]], 10), M.steel, [0, 0, -0.05], [Math.PI / 2, 0, 0]);
+}
+
+const THROWABLES = { frag: fragBody, molotov: molotovBody, gas: gasBody };
+
+export function buildThrowable(id) {
+  const M = gunMaterials();
+  const g = new THREE.Group();
+  THROWABLES[id](g, M);
+  mergeByMaterial(g);
+  g.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; } });
+  return g;
+}
+
 const BUILDERS = { pistol, smg, shotgun, rifle, dmr, lmg, plasma,
-  marshal: pistol, courier: smg, breach: shotgun, sentinel: rifle, surveyor: dmr };
+  marshal: pistol, courier: smg, breach: shotgun, sentinel: rifle, surveyor: dmr,
+  knife, machete, crowbar };
 const VARIANT_FINISH = { marshal: 0x58666b, courier: 0x6b674e, breach: 0x673d32, sentinel: 0x386151, surveyor: 0x454e74 };
 const finishes = new WeakMap();
 

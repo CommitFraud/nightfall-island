@@ -117,6 +117,10 @@ def main():
     parser.add_argument("--wet-ablate", action="store_true", help="render one frame bone dry to measure the wet sheen")
     parser.add_argument("--wet-probe", action="store_true",
                         help="render one box dry and soaked, from above and below, and print face luminance")
+    parser.add_argument("--sidearm", choices=["knife", "machete", "crowbar"],
+                       help="draw a sidearm and swing it, to look at the melee models")
+    parser.add_argument("--throw", choices=["frag", "molotov", "gas"],
+                       help="throw one named grenade and render the result")
     parser.add_argument("--torch-probe", action="store_true",
                        help="report how far each torch's point light lifts the environment")
     parser.add_argument("--crop", help="x,y,w,h of the frame to also save zoomed in")
@@ -129,7 +133,8 @@ def main():
 
     query = {"seed": args.seed}
     for key, value in (("shotT", args.tod), ("shotFog", args.fog), ("shotWeather", args.weather),
-                       ("shotPos", args.pos), ("shotYaw", args.yaw), ("shotPitch", args.pitch)):
+                       ("shotPos", args.pos), ("shotYaw", args.yaw), ("shotPitch", args.pitch),
+                       ("shotSidearm", args.sidearm), ("shotThrow", args.throw)):
         if value is not None:
             query[key] = value
     if args.walk:

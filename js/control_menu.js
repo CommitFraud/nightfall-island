@@ -1,14 +1,15 @@
 export const INPUT_NAMES = { mouse: 'Mouse & keyboard', controller: 'Controller', touch: 'Touchscreen' };
 
 const ACTIONS = ['Move', 'Look', 'Sprint', 'Jump / swim up', 'Aim down sights', 'Fire', 'Reload',
-  'Swap weapon', 'Melee', 'Use / hold to repair or revive', 'Chat', 'Pause / resume', 'Crouch'];
+  'Swap weapon', 'Melee', 'Draw sidearm', 'Throw grenade', 'Use / hold to repair or revive', 'Chat', 'Pause / resume', 'Crouch'];
 const MAPPINGS = {
-  mouse: ['WASD / arrow keys', 'Mouse', 'Shift', 'Space', 'Right click', 'Left click', 'R', '1 / 2 / wheel', 'V / Q', 'E / F', 'T / Enter', 'Esc', 'Hold C'],
-  xbox: ['Left stick', 'Right stick', 'Click left stick to toggle', 'A', 'LT', 'RT', 'X', 'RB', 'Click right stick', 'Y', 'D-pad ↑', 'Menu ☰', 'B to toggle'],
-  ps5: ['Left stick', 'Right stick', 'L3 to toggle', 'Cross', 'L2', 'R2', 'Square', 'R1', 'R3', 'Triangle', 'D-pad ↑', 'Options', 'Circle to toggle'],
-  standard: ['Left stick', 'Right stick', 'Click left stick to toggle', 'Bottom button', 'Left trigger', 'Right trigger', 'Left face button', 'Right bumper', 'Click right stick', 'Top button', 'D-pad ↑', 'Start / Menu', 'Right face button to toggle'],
-  touch: ['Drag anywhere in the lower left', 'Drag the right side or swipe on Fire', 'Tap Sprint to toggle', 'Tap Jump', 'Tap Aim to toggle', 'Hold Fire', 'Tap Reload', 'Tap Swap', 'Tap Melee', 'Tap or hold Use', 'Tap Chat', 'Tap Menu', 'Tap Crouch to toggle']
+  mouse: ['WASD / arrow keys', 'Mouse', 'Shift', 'Space', 'Right click', 'Left click', 'R', '1 / 2 / wheel', 'V / Q', 'B', 'G', 'E / F', 'T / Enter', 'Esc', 'Hold C'],
+  xbox: ['Left stick', 'Right stick', 'Click left stick to toggle', 'A', 'LT', 'RT', 'X', 'RB', 'Click right stick', 'Back', 'Left bumper', 'Y', 'D-pad ↑', 'Menu ☰', 'B to toggle'],
+  ps5: ['Left stick', 'Right stick', 'L3 to toggle', 'Cross', 'L2', 'R2', 'Square', 'R1', 'R3', 'Select', 'L1', 'Triangle', 'D-pad ↑', 'Options', 'Circle to toggle'],
+  standard: ['Left stick', 'Right stick', 'Click left stick to toggle', 'Bottom button', 'Left trigger', 'Right trigger', 'Left face button', 'Right bumper', 'Click right stick', 'Back button', 'Left bumper', 'Top button', 'D-pad ↑', 'Start / Menu', 'Right face button to toggle'],
+  touch: ['Drag anywhere in the lower left', 'Drag the right side or swipe on Fire', 'Tap Sprint to toggle', 'Tap Jump', 'Tap Aim to toggle', 'Hold Fire', 'Tap Reload', 'Tap Swap', 'Tap Melee', 'Tap Knife', 'Tap Throw', 'Tap or hold Use', 'Tap Chat', 'Tap Menu', 'Tap Crouch to toggle']
 };
+const GUIDE_KEYS = ['KeyW', null, 'ShiftLeft', 'Space', 'Mouse2', 'Mouse0', 'KeyR', null, 'KeyV', 'KeyB', 'KeyG', 'KeyE', 'KeyT', null, 'KeyC'];
 
 export function showControlGuide(mode, controller, bindings) {
   const pad = controller.pad;
@@ -36,7 +37,7 @@ export function showControlGuide(mode, controller, bindings) {
     const binding = document.createElement('td');
     name.scope = 'row';
     name.textContent = action;
-    const key = ['KeyW', null, 'ShiftLeft', 'Space', 'Mouse2', 'Mouse0', 'KeyR', null, 'KeyV', 'KeyE', 'KeyT', null, 'KeyC'][i];
+    const key = GUIDE_KEYS[i];
     binding.textContent = mode === 'mouse' && bindings && key ? bindings.label(key) : MAPPINGS[type][i];
     if (mode === 'mouse' && bindings && i === 0) {
       binding.textContent = ['KeyW', 'KeyS', 'KeyA', 'KeyD'].map((id) => bindings.label(id, true)).join(' / ');

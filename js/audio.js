@@ -457,13 +457,85 @@ export class AudioEngine {
     this.noiseHit({ dur: 0.12, vol: 0.12, type: 'bandpass', freq: 1200, q: 2 });
   }
 
-  swish() {
-    this.noiseHit({ dur: 0.18, vol: 0.18, type: 'bandpass', freq: 600, freqEnd: 2500, q: 1.5 });
+  // A windup. The light blade hisses high and short; an iron bar moves slower
+  // and lower, which is all the difference a player needs to know what they
+  // are holding without looking at the HUD.
+  swish(id = null) {
+    const heavy = id === 'crowbar' ? 1 : id === 'machete' ? 0.6 : 0;
+    this.noiseHit({
+      dur: 0.18 + heavy * 0.14,
+      vol: 0.18 + heavy * 0.06,
+      type: 'bandpass',
+      freq: 600 - heavy * 260,
+      freqEnd: 2500 - heavy * 1100,
+      q: 1.5
+    });
   }
 
-  meleeHit() {
-    this.tone({ dur: 0.12, vol: 0.4, freq: 120, freqEnd: 50 });
-    this.noiseHit({ dur: 0.1, vol: 0.3, freq: 900 });
+  meleeHit(id = null) {
+    // A knife is a quick bite, a crowbar is a heavy crack that carries.
+    const heavy = id === 'crowbar' ? 1 : id === 'machete' ? 0.55 : id === 'knife' ? 0.15 : 0.5;
+    this.tone({ dur: 0.12 + heavy * 0.08, vol: 0.3 + heavy * 0.16, freq: 120, freqEnd: 50 });
+    this.noiseHit({ dur: 0.1, vol: 0.24 + heavy * 0.14, freq: 900 + heavy * 500 });
+  }
+
+  // --- the grenade pouch -----------------------------------------------------
+  // Throwing: cloth across the shoulder, then the item's own signature. A
+  // frag ticks out its fuse, a bottle rings and shatters, a canister hisses.
+  throwOut() {
+    this.noiseHit({ dur: 0.14, vol: 0.16, type: 'bandpass', freq: 500, freqEnd: 1500, q: 1.4 });
+    this.tone({ t: 0.05, dur: 0.12, vol: 0.05, type: 'sine', freq: 300, freqEnd: 180 });
+  }
+
+  grenadeOut() {
+    // a heavier object leaving the hand: a duller shove of air
+    this.noiseHit({ dur: 0.2, vol: 0.18, type: 'bandpass', freq: 420, freqEnd: 1100, q: 1.2 });
+  }
+
+  bounce() {
+    // the tin-can clink of a body skipping off hard ground
+    this.noiseHit({ dur: 0.05, vol: 0.2, type: 'bandpass', freq: 2100, q: 4 });
+    this.tone({ dur: 0.09, vol: 0.1, type: 'triangle', freq: 640, freqEnd: 430 });
+  }
+
+  fuseBurn() {
+    // short, sputtering: the burn is audible for a second and a half, so a
+    // thrown frag can be timed by sound
+    for (let i = 0; i < 7; i++) {
+      this.noiseHit({ t: i * 0.2 + Math.random() * 0.08, dur: 0.05 + Math.random() * 0.05,
+        vol: 0.07 + Math.random() * 0.05, type: 'bandpass', freq: 2600 + Math.random() * 2200, q: 3 });
+    }
+    this.tone({ dur: 1.5, vol: 0.05, type: 'sawtooth', freq: 190, freqEnd: 90 });
+  }
+
+  glassBreak() {
+    // the bottle going: one bright crack, then the shards ticking apart
+    this.noiseHit({ dur: 0.09, vol: 0.3, type: 'bandpass', freq: 3400, freqEnd: 1400, q: 2.4 });
+    for (let i = 0; i < 5; i++) {
+      this.noiseHit({ t: 0.03 + i * 0.035 + Math.random() * 0.03, dur: 0.03, vol: 0.09,
+        type: 'bandpass', freq: 4200 + Math.random() * 3200, q: 6 });
+    }
+    this.tone({ t: 0.02, dur: 0.22, vol: 0.12, type: 'square', freq: 240, freqEnd: 120 });
+  }
+
+  gasHiss() {
+    // the classic hiss: high noise, held, with the pressure easing off
+    this.noiseHit({ dur: 2.6, vol: 0.16, type: 'highpass', freq: 3200 });
+    this.tone({ dur: 2.2, vol: 0.08, type: 'sawtooth', freq: 700, freqEnd: 260 });
+  }
+
+  fireBurn() {
+    // a molotov settling in: low crackle that keeps its own pace
+    for (let i = 0; i < 6; i++) {
+      this.noiseHit({ t: i * 0.5 + Math.random() * 0.3, dur: 0.07, vol: 0.1,
+        type: 'bandpass', freq: 1200 + Math.random() * 900, q: 2 });
+    }
+  }
+
+  knifeIssue() {
+    // the belt-rack tell that the knife is out: a short draw and a click
+    this.noiseHit({ dur: 0.1, vol: 0.2, type: 'bandpass', freq: 900, freqEnd: 2600, q: 2 });
+    this.tone({ t: 0.08, dur: 0.05, vol: 0.16, type: 'triangle', freq: 1700 });
   }
 
   hit(head, killed) {

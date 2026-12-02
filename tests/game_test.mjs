@@ -11,9 +11,9 @@ const { Buildings } = await import('../js/buildings.js');
 const { World } = await import('../js/world.js');
 const { Game } = await import('../js/game.js');
 const { Base, planLightSlots, TORCH } = await import('../js/base.js');
-const { WEAPONS, RECOIL, weaponStats } = await import('../js/weapons.js');
+const { WEAPONS, RECOIL, weaponStats, SIDEARM_IDS, GRENADES, POUCH, isMelee } = await import('../js/weapons.js');
 const { AudioEngine } = await import('../js/audio.js');
-const { KeyBindings } = await import('../js/keybinds.js');
+const { KeyBindings, DEFAULT_BINDINGS } = await import('../js/keybinds.js');
 const { LocalSplitInputs, splitViewports } = await import('../js/local_split.js');
 
 let checks = 0;
@@ -117,8 +117,26 @@ for (let round = 1; round <= 150; round++) {
 const audio = new AudioEngine();
 audio.ctx = {};
 const profileSignatures = new Set();
+const swingSignatures = new Set();
 for (const [weapon, def] of Object.entries(WEAPONS)) {
-  check(RECOIL[weapon] && def.damage > 0 && def.mag > 0 && def.reserve >= def.mag, `${weapon}: basic stats and recoil`);
+  check(RECOIL[weapon] && def.damage > 0, `${weapon}: has damage and a recoil profile`);
+  if (def.melee) {
+    // A sidearm carries nothing: no magazine, no reload, and the swing is
+    // described by reach (metres), windup (seconds) and high (the height on
+    // the target it bites at).
+    check(def.mag === 0 && def.reserve === 0 && def.reload === 0,
+      `${weapon}: a sidearm has no ammo to manage`);
+    check(def.reach > 1 && def.windup > 0.2 && def.high > 0.8, `${weapon}: swing reach, windup and strike height`);
+    const swings = [];
+    audio.noiseHit = (options) => swings.push(options);
+    audio.tone = () => {};
+    audio.swish(def.id);
+    audio.meleeHit(def.id);
+    check(swings.length === 2 && swings.every((s) => s.dur > 0), `${weapon}: a windup and a connect are audible`);
+    swingSignatures.add(JSON.stringify([def.reach, def.windup, def.damage]));
+    continue;
+  }
+  check(def.mag > 0 && def.reserve >= def.mag, `${weapon}: magazine and reserve`);
   check(weaponStats({ id: weapon, up: true }).damage > def.damage, `${weapon}: Forge increases damage`);
   const hits = [];
   audio.noiseHit = (options) => hits.push(options);
@@ -127,10 +145,35 @@ for (const [weapon, def] of Object.entries(WEAPONS)) {
   check(hits.length >= 1 && hits.every((h) => h.dur > 0), `${weapon}: sound is audible`);
   profileSignatures.add(JSON.stringify([hits[0].freq, hits[0].freqEnd, hits[0].dur]));
 }
-check(profileSignatures.size === Object.keys(WEAPONS).length, 'Every weapon has a distinct report');
+check(profileSignatures.size === Object.keys(WEAPONS).filter((id) => !WEAPONS[id].melee).length,
+  'Every gun has a distinct report');
+check(swingSignatures.size === SIDEARM_IDS.length, 'Every sidearm swings differently');
+check(SIDEARM_IDS.every((id) => WEAPONS[id]?.melee), 'The melee rack is exactly the sidearms');
+check(isMelee('melee') && SIDEARM_IDS.every(isMelee) && !isMelee('rifle') && !isMelee('frag'),
+  'Melee ids are recognised, guns and grenades are not');
+// The grenade pouch: what a run starts with, and the behaviour each item
+// needs to be throwable at all. A frag is timed by its fuse; a bottle and a
+// canister are timed by how long they keep working after they break.
+{
+  check(Object.keys(POUCH).join(',') === Object.keys(GRENADES).join(','),
+    'The pouch holds exactly the grenade types, in the order a press spends them');
+  check(Object.values(POUCH).every((n) => n > 0), 'Every run starts with at least one of each');
+  check(GRENADES.frag.fuse > 0.5 && GRENADES.frag.fuse < 3,
+    `A frag fuse is readable mid-flight (${GRENADES.frag.fuse} s)`);
+  check(GRENADES.molotov.burn > 5 && GRENADES.gas.burn > 5, 'A bottle and a canister keep working after they break');
+  check(Object.values(GRENADES).every((g) => g.radius > 2 && g.damage > 0),
+    'Every grenade covers a real radius with real damage');
+  check(GRENADES.gas.radius > GRENADES.molotov.radius,
+    'The gas cloud covers more ground than a burning bottle');
+}
 const persist = new Map();
 const storage = { getItem: (key) => persist.get(key), setItem: (key, value) => persist.set(key, value) };
 const bindings = new KeyBindings(storage);
+check(bindings.action('KeyB') === 'KeyB' && bindings.action('KeyG') === 'KeyG', 'The kit keys are bound by default');
+{
+  const keys = Object.values(DEFAULT_BINDINGS).flat();
+  check(new Set(keys).size === keys.length, 'No two default bindings share a key');
+}
 check(bindings.action('ArrowUp') === 'KeyW', 'Default direction aliases work');
 check(bindings.bind('KeyW', 'KeyR') && bindings.action('KeyR') === 'KeyW' && bindings.action('KeyW') === 'KeyR',
   'Rebinding an occupied key swaps the previous key');

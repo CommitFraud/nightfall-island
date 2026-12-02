@@ -11,11 +11,15 @@ export const DEFAULT_BINDINGS = {
   KeyR: ['Reload', 'KeyR'],
   KeyE: ['Interact / repair', 'KeyE', 'KeyF'],
   KeyV: ['Melee', 'KeyV', 'KeyQ'],
+  KeyB: ['Draw sidearm', 'KeyB'],
+  KeyG: ['Throw grenade', 'KeyG'],
   Digit1: ['Weapon slot 1', 'Digit1'],
   Digit2: ['Weapon slot 2', 'Digit2'],
   KeyT: ['Multiplayer chat', 'KeyT', 'Enter']
 };
-const STORAGE = 'nightfall.keybinds.v1';
+// v2 adds the two kit bindings, so an older save (which cannot hold them)
+// falls back to defaults instead of failing validation half the time.
+const STORAGE = 'nightfall.keybinds.v2';
 const supported = (code) => /^(Key[A-Z]|Digit[0-9]|Numpad[0-9]|Arrow(Up|Down|Left|Right)|Space|Enter|Shift(Left|Right)|Mouse[0-4]|Backquote|Bracket(Left|Right)|Backslash|Semicolon|Quote|Comma|Period|Slash)$/.test(code);
 const labelFor = (code) => ({ Mouse0: 'Left click', Mouse1: 'Middle click', Mouse2: 'Right click',
   Mouse3: 'Mouse 4', Mouse4: 'Mouse 5', ShiftLeft: 'Left Shift', ShiftRight: 'Right Shift' })[code]
