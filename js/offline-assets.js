@@ -1,6 +1,6 @@
 self.nightfallRelease = {
-  "version": "1.11.12",
-  "revision": "096de0a0ea636603",
+  "version": "1.12.0",
+  "revision": "9300283cc619fce3",
   "assets": [
     "./",
     "manifest.webmanifest",
@@ -56,6 +56,7 @@ self.nightfallRelease = {
     "js/three-UnrealBloomPass.js",
     "js/three-license.js",
     "js/three-module.js",
+    "js/throwables.js",
     "js/touch.js",
     "js/update.js",
     "js/weapons.js",

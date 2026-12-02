@@ -1,6 +1,6 @@
 {
-  "version": "1.11.12",
+  "version": "1.12.0",
   "url": "NightfallIsland.zip",
-  "sha256": "ebd3e215a9352ddd9b148676a5ce0963cc29ceeee87cd54af1d9ef01f4cefb41",
-  "notes": ""
+  "sha256": "4b29d930a178fb9c23cd7b6a9654bceef356ba81cbe6e67909a6cdca18fb6102",
+  "notes": "Sidearm slot (knife, machete, crowbar), a combat knife issued automatically when the guns run dry, and a grenade pouch: frag, molotov cocktail, acid gas."
 }
