@@ -2,15 +2,16 @@
 // stations (weapon crates, the Fortune Crate, perk shrines, the Gadget Bench)
 // and power-ups.
 import * as THREE from 'three';
-import { WEAPONS, buildWeaponModel, weaponStats, FORGED_NAMES, GRENADES, GADGETS, isMelee } from './weapons.js';
+import { WEAPONS, weaponStats, GRENADES, GADGETS, isMelee } from './weapons.js';
 import { LOADOUTS, dailyInfo, stream } from './progression.js';
 import { label } from './sprites.js';
 import { Base } from './base.js';
 import { Throwables } from './throwables.js';
 import { Turrets } from './turrets.js';
 import { ZONES, STATIONS, zoneAt } from './layout.js';
-import { killBonus } from './zombies.js';
-import { VERMIN } from './vermin.js';
+import { ENEMIES, arrivalChance, killBonus } from './enemies.js';
+import { Events } from './engine/events.js';
+import { STATION_KINDS } from './stations.js';
 
 export const DIFFICULTY = {
   easy: { dmg: 0.6, hp: 0.8, spd: 0.9 },
@@ -18,11 +19,21 @@ export const DIFFICULTY = {
   hard: { dmg: 1.4, hp: 1.25, spd: 1.12 }
 };
 
+// Perks: what a cabinet sells and what owning it does. apply(game) runs once,
+// when the perk is bought or a loadout grants it; Game.reset() puts every
+// value it touches back (maxHealth, dmgMult, speedMult, sprintMult,
+// reloadMult), so a new value a perk sets needs a reset line there too.
+// reviveMult speeds up reviving a downed team-mate in co-op (coop.js).
+// layout.js decides which cabinets a map gets.
 export const PERKS = {
-  ironhide: { name: 'Iron Hide', price: 2500, color: [3, 0.35, 0.25], desc: 'max health 250' },
-  quickhands: { name: 'Quick Hands', price: 2000, color: [0.3, 2, 3.2], desc: 'reload & swap faster' },
-  swift: { name: 'Swift Stride', price: 2000, color: [0.8, 3, 0.5], desc: 'faster, longer sprint' },
-  hollow: { name: 'Hollow Points', price: 3000, color: [3, 1.5, 0.2], desc: '+30% weapon damage' }
+  ironhide: { name: 'Iron Hide', price: 2500, color: [3, 0.35, 0.25], desc: 'max health 250',
+    apply(g) { g.maxHealth = 250; g.health = 250; } },
+  quickhands: { name: 'Quick Hands', price: 2000, color: [0.3, 2, 3.2], desc: 'reload & swap faster', reviveMult: 2,
+    apply(g) { g.weapons.reloadMult = 0.5; } },
+  swift: { name: 'Swift Stride', price: 2000, color: [0.8, 3, 0.5], desc: 'faster, longer sprint',
+    apply(g) { g.player.speedMult = 1.15; g.player.sprintMult = 1.8; } },
+  hollow: { name: 'Hollow Points', price: 3000, color: [3, 1.5, 0.2], desc: '+30% weapon damage',
+    apply(g) { g.dmgMult = 1.3; } }
 };
 
 // Balance, tuned for ONE player (the game is solo).
@@ -32,30 +43,48 @@ const SOLO = {
 };
 
 // Points for nailing boards back up, capped per round.
-const REPAIR_POINTS = 10;
-const REPAIR_CAP = 400;
+export const REPAIR_POINTS = 10;
+export const REPAIR_CAP = 400;
 
-const POWERUPS = {
-  ammo: { label: 'FULL RESUPPLY', color: [2.4, 2.2, 1.6], weight: 3 },
+// Power-up drops. weight is the share of drops (maybeDrop). A row with dur is
+// timed: taking it sets game.timers[id] = dur, the HUD counts it down (hudClass
+// styles the pill), and the code it affects reads the timer (timers.double in
+// addPoints, timers.insta in the damage path). apply(game), if present, is the
+// instant effect. Both run after the announcement and the powerup:taken event.
+export const POWERUPS = {
+  ammo: { label: 'FULL RESUPPLY', color: [2.4, 2.2, 1.6], weight: 3,
+    apply(g) { g.weapons.refillAll(); } },
   double: { label: '2× POINTS', color: [3, 2.4, 0.3], weight: 3, dur: 30 },
-  insta: { label: 'DEATH TOUCH', color: [3, 0.4, 0.3], weight: 2, dur: 30 },
-  nuke: { label: 'SHOCKWAVE', color: [3, 1.3, 0.3], weight: 1 }
+  insta: { label: 'DEATH TOUCH', color: [3, 0.4, 0.3], weight: 2, dur: 30, hudClass: 'insta' },
+  nuke: { label: 'SHOCKWAVE', color: [3, 1.3, 0.3], weight: 1,
+    apply(g) {
+      g.hud.flashScreen();
+      // a co-op guest gets the points; the host's world does the killing
+      if (g.coop && !g.coop.authority) { g.addPoints(400); return; }
+      for (const z of g.zombies.list) {
+        if (z.state === 'dead') continue;
+        const c = z.pos.clone();
+        c.y += z.coreY;
+        g.effects.explosion(c, 1.5);
+        g.zombies.damage(z, 1e9, 'body', null);
+        g.kills++;
+      }
+      g.addPoints(400);
+    } }
 };
 
-const BOX_PRICE = 950;
-const BOX_POOL = [['smg', 16], ['shotgun', 16], ['rifle', 18], ['dmr', 16], ['lmg', 20], ['plasma', 10],
-  ['marshal', 12], ['courier', 14], ['breach', 12], ['sentinel', 12]];
-const AMMO_PRICE = 500; // ammo cache: refills every weapon you carry
-const FORGE_PRICE = 5000;
-const FORGE_TIME = 3.2;
+// Station prices and the Fortune Crate pool live with the stations.
+export { BOX_POOL } from './stations.js';
 
 export class Game {
-  constructor({ scene, camera, world, player, weapons, zombies, effects, audio, hud, tex }) {
-    Object.assign(this, { scene, camera, world, player, weapons, zombies, effects, audio, hud, tex });
+  // events: the engine's bus (main.js). Gameplay facts are emitted on it -
+  // round:start, enemy:killed, purchase, ... - and sound cues listen for them
+  // (see audio_cues.js) instead of the director calling the audio engine.
+  constructor({ scene, camera, world, player, weapons, zombies, effects, audio, hud, tex, events = new Events() }) {
+    Object.assign(this, { scene, camera, world, player, weapons, zombies, effects, audio, hud, tex, events });
     weapons.game = this;
     this.difficulty = 'normal';
     this.damageNumbers = true;
-    this.onGameOver = null;
     this.stations = [];
     this.powerups = [];
     this.state = 'menu';
@@ -64,11 +93,12 @@ export class Game {
     zombies.effects = effects;
     // Severed-limb stats count the person-shaped bodies: a spider's leg is
     // not the "crawler" mechanic, so it must not inflate the run stats.
-    zombies.onSever = (z, part) => {
+    zombies.onSever = (z, part) => this.events.emit('enemy:severed', { enemy: z, part });
+    this.events.on('enemy:severed', ({ enemy: z, part }) => {
       if (z.critter) return;
       this.run.limbs++;
       if (part[0] === 'l' && z.health > 0 && !z.legCounted) { z.legCounted = true; this.run.crawlers++; }
-    };
+    });
     this.profile = null;  // set by main.js
     this.mode = 'normal'; // or 'daily'
     this.daily = null;
@@ -124,7 +154,7 @@ export class Game {
     this.health = 100;
     this.regenDelay = 0;
     this.perks = new Set();
-    this.timers = { double: 0, insta: 0 };
+    this.timers = Object.fromEntries(Object.keys(POWERUPS).filter((k) => POWERUPS[k].dur).map((k) => [k, 0]));
     this.roundTime = 0;
     this.lastStand = false;
     this.campPositions = new Map();
@@ -241,7 +271,7 @@ export class Game {
     const names = this.profile.track({ round: this.round, kills: this.kills, headshots: this.headshots, boards: this.run.boards });
     if (names.length) {
       this.hud.announce(`LOADOUT UNLOCKED: ${names.join(', ').toUpperCase()}`);
-      this.audio.powerup?.();
+      this.events.emit('loadout:unlocked', { names });
     }
   }
 
@@ -251,8 +281,8 @@ export class Game {
     return REPAIR_POINTS;
   }
 
-  onShotFired() { this.run.shots++; }
-  onShotHit() { this.run.hits++; }
+  onShotFired() { this.run.shots++; this.events.emit('shot:fired'); }
+  onShotHit() { this.run.hits++; this.events.emit('shot:hit'); }
 
   // --- rounds -----------------------------------------------------------
   // How many can be attacking at once, and how fast they arrive.
@@ -312,7 +342,7 @@ export class Game {
     this.hud.banner(`ROUND ${n}`);
     // the daily re-seeds each round so the mix never depends on how you played
     if (this.daily) this.rng.spawn = stream(this.daily.seed, 100 + n);
-    this.audio.roundStart?.(n);
+    this.events.emit('round:start', { round: n });
   }
 
   endRound() {
@@ -320,7 +350,7 @@ export class Game {
     this.hud.setRound(this.round, true);
     this.zombies.clear();
     this.hud.banner(`ROUND ${this.round} SURVIVED`, 'Repair barricades and restock');
-    this.audio.roundEnd?.();
+    this.events.emit('round:end', { round: this.round });
   }
 
   // Zombies rise outside the walls, a few metres beyond a barricaded window
@@ -334,37 +364,42 @@ export class Game {
   // Which kind a spawn roll produces this round. Every kind has a first round
   // it can appear in and a ceiling on its share of the mix, so the enemy
   // roster keeps growing as you survive more rounds without one species
-  // swamping the others. The critters' numbers live in VERMIN (see vermin.js).
+  // swamping the others. The numbers live in ENEMIES (see enemies.js).
   enemyChance(n) {
-    const C = {
-      brute: n >= 7 ? Math.min(0.1, 0.04 + (n - 7) * 0.008) : 0,
-      sprinter: n >= 11 ? Math.min(0.25, (n - 10) * 0.04) : 0,
-      runner: THREE.MathUtils.clamp((n - 4) * 0.11, 0, 0.65)
-    };
-    for (const kind in VERMIN) {
-      const V = VERMIN[kind];
-      C[kind] = n < V.first ? 0 : Math.min(V.cap, V.base + (n - V.first) * V.ramp);
-    }
+    const C = {};
+    for (const kind in ENEMIES) C[kind] = arrivalChance(ENEMIES[kind], n);
     return C;
   }
 
   // The body a kind is built from, before the difficulty and daily multipliers
   // are applied at the call site. Health scales with the round like a zombie's,
-  // then by the kind's own frame (VERMIN[kind].health): a spider goes down to
-  // two rifle shots, a hound takes about as many as a walker.
+  // then by the kind's own frame (ENEMIES[kind].health): a spider goes down to
+  // two rifle shots, a brute takes three walkers' worth.
   enemyStats(n, type, rnd) {
-    const V = VERMIN[type];
-    if (V) {
-      return { health: this.zombieHealth(n) * V.health,
-        speed: V.speed[0] + rnd() * (V.speed[1] - V.speed[0]), damage: V.damage };
+    const E = ENEMIES[type];
+    let speed = E.speed[0] + rnd() * (E.speedSpread ?? E.speed[1] - E.speed[0]);
+    if (E.speedRamp) speed += Math.min(n, E.speedRampCap) * E.speedRamp;
+    return { health: this.zombieHealth(n) * E.health, speed, damage: E.damage };
+  }
+
+  // Which kind one spawn roll produces (see `roll` in enemies.js). The draw
+  // order is part of the daily challenge's seeded mix: one shared draw first,
+  // then a fresh draw per 'own' kind until one hits, then the shared kinds.
+  rollEnemyType(n, rnd) {
+    const r = rnd();
+    const C = this.enemyChance(n);
+    let fallback = null, shared = 0;
+    for (const kind in ENEMIES) {
+      if (ENEMIES[kind].roll === 'own' && rnd() < C[kind]) return kind;
+      if (ENEMIES[kind].roll === null) fallback = kind;
     }
-    switch (type) {
-      case 'brute': return { health: this.zombieHealth(n) * 3, speed: 1.9 + rnd() * 0.4, damage: 50 };
-      case 'sprinter': return { health: this.zombieHealth(n), speed: 4.3 + rnd() * 0.5, damage: 30 };
-      case 'runner': return { health: this.zombieHealth(n), speed: 3.0 + rnd() * 0.6, damage: 30 };
-      default: return { health: this.zombieHealth(n),
-        speed: 1.0 + rnd() * 0.45 + Math.min(n, 15) * 0.035, damage: 30 };
+    for (const kind in ENEMIES) {
+      if (ENEMIES[kind].roll !== 'share') continue;
+      shared += C[kind];
+      if (r < shared) return kind;
     }
+    // The Sprint daily turns every would-be walker into a runner.
+    return this.modId === 'sprint' ? 'runner' : fallback;
   }
 
   spawnZombie() {
@@ -374,17 +409,7 @@ export class Game {
     const n = this.round;
     const D = this.rules;
     const rnd = this.rng.spawn;
-    const r = rnd();
-    const C = this.enemyChance(n);
-    let type = 'walker';
-    // Brutes: big, slow-ish, tough, hit hard — one in ~20 from round 7.
-    if (rnd() < C.brute) type = 'brute';
-    // Spiders from round 5 and hounds from round 8; both are drawn fresh so
-    // the humanoid mix downstream of them is unchanged by their arrival.
-    else if (rnd() < C.spider) type = 'spider';
-    else if (rnd() < C.hound) type = 'hound';
-    else if (r < C.sprinter) type = 'sprinter';
-    else if (r < C.sprinter + C.runner || this.modId === 'sprint') type = 'runner';
+    const type = this.rollEnemyType(n, rnd);
     const S = this.enemyStats(n, type, rnd);
     const z = this.zombies.spawn(s.x, s.z, {
       health: S.health,
@@ -398,15 +423,15 @@ export class Game {
     // boards its way in.
     if (!this.seenKinds.has(type)) {
       this.seenKinds.add(type);
-      const V = VERMIN[type];
-      if (V) {
-        this.hud.announce(V.intro);
-        this.audio.critterArrival?.(type);
+      const E = ENEMIES[type];
+      if (E.intro) {
+        this.hud.announce(E.intro);
+        this.events.emit('critter:arrived', { type });
       }
     }
     // A hound almost never comes alone: the pack-mate takes another window and
     // then runs in on your far side (see the flank handling in zombies.js).
-    if (type === 'hound' && rnd() < VERMIN.hound.pack) {
+    if (type === 'hound' && rnd() < ENEMIES.hound.pack) {
       const mate = this.findSpawn(rnd);
       if (!mate) return true;
       mate.window.spawns++;
@@ -438,9 +463,10 @@ export class Game {
     const killed = this.zombies.damage(z, dmg, part, dir, point);
     this.effects.blood(point, dir || new THREE.Vector3(0, 1, 0), killed && part === 'head');
     this.hud.hitmarker(killed, part === 'head');
-    this.audio.hit?.(part === 'head', killed);
+    this.events.emit('enemy:hit', { enemy: z, part, killed, damage: dmg, weaponId });
     if (this.damageNumbers) this.hud.damageNumber(point, dmg, part === 'head', this.timers.insta > 0);
     if (killed) {
+      this.events.emit('enemy:killed', { enemy: z, part, weaponId });
       this.kills++;
       if (part === 'head') this.headshots++;
       // Closing on a zombie with a sidearm, or spending a grenade, is worth
@@ -507,10 +533,10 @@ export class Game {
     const p = best.pos.clone();
     // A swing meets a critter at its own height: the bar bites at a hound's
     // shoulder and a knife at a spider's carapace, not at chest height. See
-    // VERMIN[kind].coreY.
+    // ENEMIES[kind].coreY.
     p.y += best.critter ? best.coreY * 1.2 : (def?.melee ? def.high : 1.2);
     this.hitZombie(best, def?.melee ? def.damage : 160, 'body', p, fwd, id);
-    this.audio.meleeHit?.(id);
+    this.events.emit('melee:landed', { weaponId: id });
     this.player.shake = Math.max(this.player.shake, id === 'crowbar' ? 0.24 : 0.1);
     return true;
   }
@@ -557,7 +583,7 @@ export class Game {
     this.regenDelay = 2.8;
     this.player.shake = 0.35;
     this.hud.hurt(from, this.player, this.camera);
-    this.audio.playerHurt?.();
+    this.events.emit('player:hurt', { amount, from });
     if (this.health <= 0 && this.coop) {
       this.health = 0;
       this.coop.goDown(); // teammates can revive you
@@ -568,7 +594,7 @@ export class Game {
       this.player.alive = false;
       this.state = 'dying';
       this.deathT = 0;
-      this.audio.death?.();
+      this.events.emit('player:died');
     }
   }
 
@@ -576,7 +602,7 @@ export class Game {
     if (!this.player.alive || this.downed || this.state !== 'playing' || this.player.grabTime > 0) return;
     this.player.grabbed(from);
     this.hud.announce('GRABBED');
-    this.audio.zombieSwipe?.();
+    this.events.emit('player:grabbed', { from });
   }
 
   addPoints(n) {
@@ -591,14 +617,14 @@ export class Game {
 
   spend(n) {
     if (this.points < n) {
-      this.audio.deny?.();
+      this.events.emit('purchase:denied', { cost: n });
       this.hud.denyFlash();
       return false;
     }
     this.points -= n;
     this.hud.setPoints(this.points);
     this.hud.pointsPop(-n);
-    this.audio.buy?.();
+    this.events.emit('purchase', { cost: n });
     return true;
   }
 
@@ -664,30 +690,15 @@ export class Game {
     g.position.set(x, this.world.getHeight(x, z) + 1.1, z);
     this.scene.add(g);
     this.powerups.push({ id, type, x, z, mesh: g, core, ring, t: 0 });
-    this.audio.powerupSpawn?.();
+    this.events.emit('powerup:spawned', { type, x, z });
   }
 
   applyPowerup(type) {
     const def = POWERUPS[type];
     this.hud.announce(def.label);
-    this.audio.powerup?.();
-    if (type === 'ammo') this.weapons.refillAll();
-    else if (type === 'double') this.timers.double = def.dur;
-    else if (type === 'insta') this.timers.insta = def.dur;
-    else if (type === 'nuke') {
-      this.hud.flashScreen();
-      this.audio.explosion?.(false);
-      if (this.coop && !this.coop.authority) { this.addPoints(400); return; }
-      for (const z of this.zombies.list) {
-        if (z.state === 'dead') continue;
-        const c = z.pos.clone();
-        c.y += z.coreY;
-        this.effects.explosion(c, 1.5);
-        this.zombies.damage(z, 1e9, 'body', null);
-        this.kills++;
-      }
-      this.addPoints(400);
-    }
+    this.events.emit('powerup:taken', { type });
+    if (def.dur) this.timers[type] = def.dur;
+    def.apply?.(this);
   }
 
   // --- stations ---------------------------------------------------------------
@@ -710,322 +721,30 @@ export class Game {
         g.add(wall);
       }
 
-      if (d.kind === 'weapon') {
-        const rack = shadow(new THREE.Mesh(new THREE.BoxGeometry(2, 0.74, 0.15), wood));
-        rack.position.y = 1.35;
-        g.add(rack);
-        for (const x of [-0.62, 0.62]) {
-          const hook = shadow(new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.36), iron));
-          hook.position.set(x, 1.22, 0.19);
-          g.add(hook);
-        }
-        const gun = buildWeaponModel(d.weapon).group;
-        gun.scale.setScalar(1.8);
-        gun.rotation.y = Math.PI / 2;
-        gun.position.set(0.25, 1.42, 0.25);
-        g.add(gun);
-      } else if (d.kind === 'perk') {
-        const P = PERKS[d.perk];
-        const cabinet = shadow(new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.9, 0.35), iron));
-        cabinet.position.set(0, 1.18, -0.08);
-        g.add(cabinet);
-        const enamel = new THREE.MeshStandardMaterial({ color: new THREE.Color(...P.color).multiplyScalar(0.28), roughness: 0.8 });
-        const plate = new THREE.Mesh(new THREE.BoxGeometry(0.63, 0.68, 0.04), enamel);
-        plate.position.set(0, 1.18, 0.11);
-        g.add(plate);
-      } else if (d.kind === 'forge') {
-        // The Forge: a stone furnace, an anvil and a working drop hammer.
-        const forgeMetal = new THREE.MeshStandardMaterial({ color: 0x53434b, roughness: 0.8 });
-        const body = shadow(new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.5, 0.6), stone));
-        body.position.set(0, 0.75, -0.45);
-        const mouth = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.5), forgeMetal);
-        mouth.position.set(0, 0.75, -0.14);
-        const chimney = shadow(new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.9, 0.4), stone));
-        chimney.position.set(0.4, 1.9, -0.5);
-        const hood = shadow(new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.1, 0.35), iron));
-        hood.position.set(0, 1.1, -0.1);
-        const block = shadow(new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.3, 0.45, 10), wood));
-        block.position.set(0, 0.22, 0.3);
-        const anvil = shadow(new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.16, 0.24), iron));
-        anvil.position.set(0, 0.6, 0.3);
-        const waist = shadow(new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.1, 0.18), iron));
-        waist.position.set(0, 0.49, 0.3);
-        const horn = shadow(new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.28, 10), iron));
-        horn.rotation.z = Math.PI / 2;
-        horn.position.set(-0.45, 0.62, 0.3);
-        const post = shadow(new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.5, 0.1), iron));
-        post.position.set(0.62, 0.75, 0.2);
-        const arm = new THREE.Group();
-        arm.position.set(0.62, 1.42, 0.3);
-        const shaft = shadow(new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.07, 0.07), wood));
-        shaft.position.x = -0.33;
-        const head = shadow(new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.26, 0.18), iron));
-        head.position.x = -0.62;
-        arm.add(shaft, head);
-        arm.rotation.z = -0.35;
-        const piece = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.06, 0.08), forgeMetal);
-        piece.position.set(0, 0.71, 0.3);
-        piece.visible = false;
-        g.add(body, mouth, chimney, hood, block, anvil, waist, horn, post, arm, piece);
-        st.forge = { arm, piece, t: 0, strikes: 0 };
-      } else if (d.kind === 'ammo') {
-        // Ammo cans on a wall shelf with a backplate.
-        const pallet = shadow(new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.12, 0.9), wood));
-        pallet.position.y = 0.89;
-        const back = shadow(new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.78, 0.08), iron));
-        back.position.set(0, 1.24, -0.44);
-        g.add(back);
-        g.add(pallet);
-        const can = new THREE.MeshStandardMaterial({ color: 0x5b6339, roughness: 0.55, metalness: 0.35 });
-        const brass = new THREE.MeshStandardMaterial({ color: 0xc99a45, roughness: 0.3, metalness: 0.9 });
-        const cans = [[-0.32, 0.12, -0.18], [0.0, 0.12, -0.18], [0.32, 0.12, -0.18], [-0.32, 0.12, 0.2], [0.32, 0.12, 0.2], [-0.16, 0.45, -0.18], [0.16, 0.45, -0.18]];
-        for (const [x, y, z] of cans) {
-          const c = shadow(new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.33, 0.36), can));
-          c.position.set(x, y + 0.995, z);
-          c.rotation.y = (Math.random() - 0.5) * 0.12;
-          g.add(c);
-          const handle = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.02, 0.03), iron);
-          handle.position.set(x, y + 1.17, z);
-          g.add(handle);
-        }
-        // the open can at the front: brass rounds visible
-        const open = shadow(new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.36), can));
-        open.position.set(0, 1.10, 0.2);
-        g.add(open);
-        for (let i = 0; i < 6; i++) {
-          const r = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.09, 8), brass);
-          r.position.set(-0.11 + i * 0.044, 1.27, 0.2);
-          g.add(r);
-        }
-      } else if (d.kind === 'gadget') {
-        // The Gadget Bench: a workbench with the turret it sells standing on
-        // it. The sample is a clone of the plant model, so the bench and the
-        // thing you buy are unmistakably the same object, and it shares the
-        // turret's materials (already collected by collectWetMaterials, so
-        // the bench's sample gets rain in with the rest of the kit).
-        const bench = shadow(new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.13, 0.72), wood));
-        bench.position.y = 0.9;
-        g.add(bench);
-        for (const [x, z] of [[-0.63, -0.25], [0.63, -0.25], [-0.63, 0.25], [0.63, 0.25]]) {
-          const leg = shadow(new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.88, 0.09), iron));
-          leg.position.set(x, 0.45, z);
-          g.add(leg);
-        }
-        const sample = this.turrets.probe.clone();
-        sample.visible = true; // the probe is kept hidden on purpose (see Turrets)
-        sample.scale.setScalar(0.78);
-        sample.position.set(0, 0.97, -0.04);
-        sample.rotation.y = -0.6;
-        g.add(sample);
-        st.sample = sample;
-        // The sign hangs ABOVE the sample rather than behind it: a label is a
-        // Sprite, and sprites are depth tested, so a name set at board height
-        // on a bench whose turret stands a head taller reads as a bare iron
-        // plate. The sample's lens tops out near two metres, so the board
-        // clears it and the price stays legible from the middle of the camp.
-        const board = shadow(new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.44, 0.07), iron));
-        board.position.set(0, 2.42, -0.26);
-        g.add(board);
-        const enamel = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.32, 0.03),
-          new THREE.MeshStandardMaterial({ color: 0x113325, roughness: 0.85 }));
-        enamel.position.set(0, 2.42, -0.2);
-        g.add(enamel);
-        // Brackets from the board to the post behind it, so the sign is
-        // obviously carried by the bench rather than floating over it.
-        for (const x of [-0.6, 0.6]) {
-          const bracket = shadow(new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.52), iron));
-          bracket.position.set(x, 2.36, 0);
-          g.add(bracket);
-        }
-        const tag = label(GADGETS[d.gadget].name.toUpperCase(), null, '#8ff2c4');
-        tag.position.set(0, 2.44, 0.1);
-        tag.scale.set(1.5, 0.46, 1);
-        g.add(tag);
-      } else {
-        // Fortune Crate: banded chest with a hinged lid.
-        const chest = shadow(new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.6, 0.8), wood));
-        chest.position.y = 0.3;
-        g.add(chest);
-        for (const sx of [-0.8, 0, 0.8]) {
-          const band = shadow(new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.62, 0.82), iron));
-          band.position.set(sx, 0.3, 0);
-          g.add(band);
-        }
-        const lid = new THREE.Group();
-        lid.position.set(0, 0.6, -0.4);
-        const lidMesh = shadow(new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.16, 0.8), wood));
-        lidMesh.position.set(0, 0.08, 0.4);
-        lid.add(lidMesh);
-        for (const sx of [-0.8, 0.8]) {
-          const band = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.18, 0.82), iron);
-          band.position.set(sx, 0.08, 0.4);
-          lid.add(band);
-        }
-        g.add(lid);
-        st.lid = lid;
-        st.models = {};
-        for (const [id] of BOX_POOL) {
-          const m = buildWeaponModel(id).group;
-          m.scale.setScalar(2);
-          m.rotation.y = Math.PI / 2;
-          m.visible = false;
-          g.add(m);
-          st.models[id] = m;
-        }
-        st.boxState = 'idle';
-      }
-      this.world.addCollider({ x: d.x, y, z: d.z,
-        r: d.kind === 'box' || d.kind === 'forge' ? 0.95 : d.kind === 'gadget' ? 0.85 : 0.75, top: 1.4 });
+      const K = STATION_KINDS[d.kind];
+      K.build.call(this, st, g, { shadow, wood, iron, stone });
+      this.world.addCollider({ x: d.x, y, z: d.z, r: K.radius, top: 1.4 });
       this.stations.push(st);
     }
   }
 
   closeBox(s, instant = false) {
-    s.boxState = instant ? 'idle' : 'closing';
-    s.t = 0;
-    for (const m of Object.values(s.models)) m.visible = false;
-    if (instant) s.lid.rotation.x = 0;
+    STATION_KINDS.box.close.call(this, s, instant);
   }
 
+  // What the prompt says and costs for a station, gate or window.
   promptFor(s) {
-    const W = this.weapons;
-    if (s.kind === 'gate') {
-      const g = s.gate.def;
-      if ((this.coop?.size || 1) < g.minPlayers) return { text: `${ZONES[s.gate.b].name} needs ${g.minPlayers} players`, cost: null };
-      if (g.round && this.round < g.round) return { text: `${ZONES[s.gate.b].name} — sealed until round ${g.round}`, cost: null };
-      return { text: `Open the gate to the ${ZONES[s.gate.b].name}`, cost: g.price };
-    }
-    if (s.kind === 'ammo') {
-      const full = W.inventory.every((w) => w.reserve >= weaponStats(w).reserve);
-      return full ? { text: 'Ammo Cache — your ammo is full', cost: null }
-        : { text: s.loft === undefined ? 'Refill all weapons' : 'Observation Locker — refill all weapons', cost: s.price ?? AMMO_PRICE };
-    }
-    if (s.kind === 'window') {
-      return { text: this.repairPoints < REPAIR_CAP ? `Hold to rebuild barrier (+${REPAIR_POINTS} per board)` : 'Hold to rebuild barrier', cost: null };
-    }
-    if (s.kind === 'forge') {
-      const w = W.current;
-      if (W.state === 'forging') return { text: 'The Forge is working…', cost: null };
-      // The Forge upgrades a gun's damage and magazine: a sidearm has neither,
-      // and the grenade pouch is not held, so neither is forgeable.
-      if (!w) return { text: 'Nothing in hand to forge', cost: null };
-      if (weaponStats(w).melee) return { text: 'A sidearm does not take the Forge', cost: null };
-      return w.up
-        ? { text: `${weaponStats(w).name} is already forged`, cost: null }
-        : { text: `Forge your ${weaponStats(w).name} into the ${FORGED_NAMES[w.id]}`, cost: FORGE_PRICE };
-    }
-    if (s.kind === 'weapon') {
-      const def = WEAPONS[s.weapon];
-      return W.owns(s.weapon)
-        ? { text: `Refill ${def.name} ammo`, cost: def.price / 2 }
-        : { text: `Buy ${def.name}`, cost: def.price };
-    }
-    if (s.kind === 'gadget') {
-      const T = GADGETS[s.gadget];
-      // A gadget is aimed by pointing the view, so it only belongs to mouse
-      // play: the bench says so rather than selling points worth spending
-      // on a plant nobody can make (see refreshInput's turretBinding).
-      if (!this.hud.turretBinding) {
-        return { text: `${T.name} needs a mouse and keyboard to plant`, cost: null };
-      }
-      // An unspent purchase is worth naming on the bench that sold it, or
-      // the thing you paid for is easy to forget you still owe.
-      if (this.turretCredit) {
-        return { text: `Plant a turret: ${this.hud.turretBinding}, then click`, cost: null };
-      }
-      return { text: `Buy ${T.name}`, cost: T.price };
-    }
-    if (s.kind === 'perk') {
-      const P = PERKS[s.perk];
-      return this.perks.has(s.perk) ? { text: `${P.name} — already yours`, cost: null } : { text: `${P.name}: ${P.desc}`, cost: P.price };
-    }
-    if (s.boxState === 'idle') return { text: 'Open the Fortune Crate', cost: BOX_PRICE };
-    if (s.boxState === 'offer') return { text: `Take ${WEAPONS[s.result].name}`, cost: 0 };
-    return null;
+    return STATION_KINDS[s.kind].prompt.call(this, s);
   }
 
   interact() {
     const s = this.nearStation;
     if (!s || this.state !== 'playing') return;
-    if (s.kind === 'gate') {
-      const g = s.gate;
-      if ((this.coop?.size || 1) < g.def.minPlayers || (g.def.round && this.round < g.def.round)) { this.audio.deny?.(); return; }
-      if (!this.spend(g.def.price)) return;
-      this.base.openGate(g);
-      this.run.gates++;
-      this.onGateOpened?.(g.index);
-      this.hud.announce(`${ZONES[g.b].name.toUpperCase()} OPEN`);
-      return;
-    }
-    if (s.kind === 'window') return; // hold to rebuild (see update)
-    if (s.kind === 'ammo') {
-      if (this.weapons.inventory.every((w) => w.reserve >= weaponStats(w).reserve)) return;
-      if (this.spend(s.price ?? AMMO_PRICE)) {
-        this.weapons.refillAll();
-        this.audio.pickup?.();
-        this.hud.announce('AMMO REFILLED');
-      }
-      return;
-    }
-    if (s.kind === 'gadget') {
-      const T = GADGETS[s.gadget];
-      if (!this.hud.turretBinding) return; // not plantable with these controls
-      if (!this.spend(T.price)) return;
-      // A purchase is a plant you owe: the key only means something from here
-      // on, and the number of them is what caps how many turrets a run can
-      // afford to have watching the compounds.
-      this.turretCredit++;
-      this.hud.announce(`TURRET PURCHASED — PRESS ${this.hud.turretBinding} TO PLACE IT`);
-      return;
-    }
-    if (s.kind === 'forge') {
-      const w = this.weapons.current;
-      if (!w || w.up || weaponStats(w).melee || this.weapons.state !== 'idle' || !this.spend(FORGE_PRICE)) return;
-      this.weapons.startForge(FORGE_TIME, (d) => {
-        this.run.forged++;
-        this.hud.announce(d.name.toUpperCase());
-        this.audio.forgeDone?.();
-      });
-      s.forge.t = FORGE_TIME;
-      s.forge.strikes = 0;
-      return;
-    }
-    if (s.kind === 'weapon') {
-      const def = WEAPONS[s.weapon];
-      const owned = this.weapons.owns(s.weapon);
-      if (this.spend(owned ? def.price / 2 : def.price)) this.weapons.give(s.weapon);
-    } else if (s.kind === 'perk') {
-      if (this.perks.has(s.perk)) return;
-      if (!this.spend(PERKS[s.perk].price)) return;
-      this.perks.add(s.perk);
-      this.applyPerk(s.perk);
-      this.hud.announce(PERKS[s.perk].name.toUpperCase());
-      this.audio.perk?.();
-    } else if (s.boxState === 'idle') {
-      if (!this.spend(BOX_PRICE)) return;
-      s.boxState = 'cycling';
-      s.t = 0;
-      s.swapT = 0;
-      this.audio.boxOpen?.();
-    } else if (s.boxState === 'offer') {
-      this.weapons.give(s.result);
-      this.audio.pickup?.();
-      this.closeBox(s);
-    }
+    STATION_KINDS[s.kind].interact.call(this, s);
   }
 
   applyPerk(id) {
-    if (id === 'ironhide') {
-      this.maxHealth = 250;
-      this.health = 250;
-    } else if (id === 'quickhands') {
-      this.weapons.reloadMult = 0.5;
-    } else if (id === 'swift') {
-      this.player.speedMult = 1.15;
-      this.player.sprintMult = 1.8;
-    } else if (id === 'hollow') {
-      this.dmgMult = 1.3;
-    }
+    PERKS[id].apply(this);
     this.hud.setPerks([...this.perks].map((p) => PERKS[p]));
   }
 
@@ -1036,8 +755,7 @@ export class Game {
     for (const s of this.stations) {
       const d = Math.hypot(p.x - s.x, p.z - s.z);
       if (Math.abs(p.y - s.y) < 1.3 && d < nearD) { near = s; nearD = d; }
-      if (s.kind === 'box') this.updateBox(s, dt);
-      if (s.kind === 'forge') this.updateForge(s, dt);
+      STATION_KINDS[s.kind].update?.call(this, s, dt);
     }
     // gates and windows compete with stations for the prompt
     const bi = p.y - this.world.getHeight(p.x, p.z) < 1.3 ? this.base.interactable(p) : null;
@@ -1048,68 +766,6 @@ export class Game {
     this.hud.prompt(pr, this.points);
   }
 
-  // Three hammer blows with sparks while a weapon is being forged.
-  updateForge(s, dt) {
-    const F = s.forge;
-    if (F.t <= 0) {
-      F.arm.rotation.z = THREE.MathUtils.damp(F.arm.rotation.z, -0.35, 6, dt);
-      F.piece.visible = false;
-      return;
-    }
-    F.t -= dt;
-    F.piece.visible = true;
-    const elapsed = FORGE_TIME - F.t;
-    const cycle = (elapsed % 0.9) / 0.9;
-    // slow lift, fast drop
-    F.arm.rotation.z = cycle < 0.75 ? 0.04 - (cycle / 0.75) * 0.95 : -0.91 + ((cycle - 0.75) / 0.25) * 1.0;
-    const strikes = Math.floor((elapsed + 0.02) / 0.9);
-    if (strikes > F.strikes) {
-      F.strikes = strikes;
-      const p = F.piece.getWorldPosition(new THREE.Vector3());
-      this.effects.sparks(p);
-      this.effects.emit(p, { count: 18, color: [2, 0.7, 3.5], speed: 4, size: 0.04, life: 0.45, additive: true, gravity: 7 });
-      this.audio.forgeStrike?.();
-    }
-  }
-
-  updateBox(s, dt) {
-    s.t += dt;
-    if (s.boxState === 'cycling' || s.boxState === 'offer') {
-      s.lid.rotation.x = THREE.MathUtils.damp(s.lid.rotation.x, -1.9, 8, dt);
-    } else {
-      s.lid.rotation.x = THREE.MathUtils.damp(s.lid.rotation.x, 0, 8, dt);
-    }
-    if (s.boxState === 'cycling') {
-      s.swapT -= dt;
-      const rise = Math.min(1, s.t / 3);
-      if (s.swapT <= 0) {
-        s.swapT = 0.06 + rise * 0.3;
-        const ids = Object.keys(s.models);
-        s.shown = ids[(Math.random() * ids.length) | 0];
-        for (const [id, m] of Object.entries(s.models)) m.visible = id === s.shown;
-        this.audio.tick?.();
-      }
-      for (const m of Object.values(s.models)) m.position.y = 0.5 + rise * 0.9;
-      if (s.t > 3.4) {
-        const pool = BOX_POOL.filter(([id]) => !this.weapons.owns(id));
-        let r = this.rng.box() * pool.reduce((a, [, w]) => a + w, 0);
-        let pick = pool[0][0];
-        for (const [id, w] of pool) { r -= w; if (r <= 0) { pick = id; break; } }
-        s.result = pick;
-        for (const [id, m] of Object.entries(s.models)) m.visible = id === pick;
-        s.boxState = 'offer';
-        s.t = 0;
-        this.audio.boxReveal?.();
-      }
-    } else if (s.boxState === 'offer') {
-      const m = s.models[s.result];
-      m.position.y = 1.4 - Math.min(1, s.t / 8) * 0.8; // sinks back as time runs out
-      m.visible = s.t < 6 || Math.sin(s.t * 20) > 0;
-      if (s.t > 8) this.closeBox(s);
-    } else if (s.boxState === 'closing' && s.t > 0.6) {
-      s.boxState = 'idle';
-    }
-  }
 
   // The HUD's kit line: what the melee slot and the grenade pouch hold.
   // Written out in words because "2 / 1" next to a weapon box reads as ammo.
@@ -1136,70 +792,85 @@ export class Game {
   }
 
   // --- per-frame -------------------------------------------------------------
+  // The director's frame is a list of named steps, run in this order. main.js
+  // registers each one as an engine system (`director.<name>`), so a feature
+  // can run between two of them without editing this file. update() runs the
+  // same list directly, for callers that drive the director on its own.
+  // Every step takes (dt, roundDt): roundDt is the clock rounds count down on
+  // (it keeps going while a co-op host is tabbed away).
   update(dt, roundDt = dt) {
-    const P = this.player;
-    if (this.state === 'dying') {
-      this.deathT += dt;
-      P.deathT = Math.min(1, this.deathT / 1.2);
-      if (this.deathT > 2.4) {
-        this.state = 'gameover';
-        const stats = this.summary();
-        const outcome = this.profile?.record(stats) || { records: {}, unlocked: [] };
-        this.reset();
-        this.state = 'gameover';
-        this.onGameOver?.({ ...stats, ...outcome });
-      }
-    }
+    for (const [, step] of DIRECTOR_STEPS) step.call(this, dt, roundDt);
+  }
 
-    if (this.state === 'playing') {
-      this.run.time += dt;
-      this.trackProgress();
-      // round flow
-      if (this.coop && !this.coop.authority) {
-        // the host runs the rounds
-      } else if (this.intermission > 0) {
-        this.intermission -= roundDt;
-        if (this.intermission <= 0) this.startRound(this.round + 1);
+  // Death throes, then the run report.
+  stepDeath(dt) {
+    if (this.state !== 'dying') return;
+    this.deathT += dt;
+    this.player.deathT = Math.min(1, this.deathT / 1.2);
+    if (this.deathT > 2.4) {
+      this.state = 'gameover';
+      const stats = this.summary();
+      const outcome = this.profile?.record(stats) || { records: {}, unlocked: [] };
+      this.reset();
+      this.state = 'gameover';
+      this.events.emit('game:over', { ...stats, ...outcome });
+    }
+  }
+
+  // Round flow (break → round → surge → break), camping, regen and timers.
+  stepRounds(dt, roundDt) {
+    if (this.state !== 'playing') return;
+    this.run.time += dt;
+    this.trackProgress();
+    if (this.coop && !this.coop.authority) {
+      // the host runs the rounds
+    } else if (this.intermission > 0) {
+      this.intermission -= roundDt;
+      if (this.intermission <= 0) this.startRound(this.round + 1);
+    } else {
+      this.roundTime = Math.max(0, this.roundTime - roundDt);
+      if (this.roundTime === 0) {
+        this.endRound();
       } else {
-        this.roundTime = Math.max(0, this.roundTime - roundDt);
-        if (this.roundTime === 0) {
-          this.endRound();
-        } else {
-          if (this.roundTime <= Math.min(30, this.roundDuration() / 4) && !this.lastStand) {
-            this.lastStand = true;
-            this.spawnTimer = Math.min(this.spawnTimer, 1);
-            this.hud.announce('FINAL SURGE');
-            this.audio.finalSurge?.();
-          }
-          this.spawnTimer -= dt;
-          if (this.spawnTimer <= 0 && this.zombies.aliveCount < this.maxAlive(this.round)) {
-            this.spawnZombie();
-            this.spawnTimer = this.spawnInterval(this.round);
-          }
-          this.updateCamping(dt);
+        if (this.roundTime <= Math.min(30, this.roundDuration() / 4) && !this.lastStand) {
+          this.lastStand = true;
+          this.spawnTimer = Math.min(this.spawnTimer, 1);
+          this.hud.announce('FINAL SURGE');
+          this.events.emit('round:surge', { round: this.round });
         }
+        this.spawnTimer -= dt;
+        if (this.spawnTimer <= 0 && this.zombies.aliveCount < this.maxAlive(this.round)) {
+          this.spawnZombie();
+          this.spawnTimer = this.spawnInterval(this.round);
+        }
+        this.updateCamping(dt);
       }
-      const resting = this.intermission > 0;
-      this.hud.setRoundTime(resting ? this.intermission : this.roundTime, resting, this.lastStand,
-        resting ? (this.round ? SOLO.intermission : 8) : this.roundDuration());
-
-      // health regen
-      this.regenDelay -= dt;
-      if (!this.downed && this.regenDelay <= 0 && this.health < this.maxHealth) {
-        this.health = Math.min(this.maxHealth, this.health + 60 * dt);
-      }
-      for (const k of Object.keys(this.timers)) this.timers[k] = Math.max(0, this.timers[k] - dt);
     }
+    const resting = this.intermission > 0;
+    this.hud.setRoundTime(resting ? this.intermission : this.roundTime, resting, this.lastStand,
+      resting ? (this.round ? SOLO.intermission : 8) : this.roundDuration());
 
-    if (this.state === 'playing' || this.state === 'dying') {
-      const ctx = { player: P, game: this, camera: this.camera, effects: this.effects, audio: this.audio };
-      if (!this.coop) this.zombies.update(dt, ctx);
-      else if (this.coop.authority) this.zombies.update(dt, { ...ctx, ...this.coop.targeting() });
-      else this.zombies.updatePuppets(dt, ctx);
+    // health regen
+    this.regenDelay -= dt;
+    if (!this.downed && this.regenDelay <= 0 && this.health < this.maxHealth) {
+      this.health = Math.min(this.maxHealth, this.health + 60 * dt);
     }
+    for (const k of Object.keys(this.timers)) this.timers[k] = Math.max(0, this.timers[k] - dt);
+  }
 
-    // keep the player out of zombie bodies (a critter's body is smaller, and
-    // you have to be able to stand near a hound without one being under you)
+  // Enemy AI: the full sim solo or as co-op authority, puppets otherwise.
+  stepEnemies(dt) {
+    if (this.state !== 'playing' && this.state !== 'dying') return;
+    const ctx = { player: this.player, game: this, camera: this.camera, effects: this.effects, audio: this.audio };
+    if (!this.coop) this.zombies.update(dt, ctx);
+    else if (this.coop.authority) this.zombies.update(dt, { ...ctx, ...this.coop.targeting() });
+    else this.zombies.updatePuppets(dt, ctx);
+  }
+
+  // keep the player out of zombie bodies (a critter's body is smaller, and
+  // you have to be able to stand near a hound without one being under you)
+  stepBodyPush() {
+    const P = this.player;
     for (const z of this.zombies.list) {
       if (z.state === 'dead') continue;
       const dx = P.pos.x - z.pos.x;
@@ -1212,8 +883,11 @@ export class Game {
         P.pos.z = z.pos.z + (dz / d) * min;
       }
     }
+  }
 
-    // power-ups
+  // Power-up bob, blink, pickup and expiry.
+  stepPowerups(dt) {
+    const P = this.player;
     for (let i = this.powerups.length - 1; i >= 0; i--) {
       const pu = this.powerups[i];
       pu.t += dt;
@@ -1232,34 +906,46 @@ export class Game {
         this.powerups.splice(i, 1);
       }
     }
+  }
 
-    // Out of ammo for everything carried: the fight is not over, so the
-    // combat knife is issued and drawn by itself. It stays out until you
-    // restock at the ammo cache and pick a gun slot again.
-    if (this.state === 'playing' && this.weapons.outOfAmmo()) {
+  // Out of ammo for everything carried: the fight is not over, so the
+  // combat knife is issued and drawn by itself. It stays out until you
+  // restock at the ammo cache and pick a gun slot again.
+  stepKnifeIssue() {
+    if (this.state !== 'playing') return;
+    if (this.weapons.outOfAmmo()) {
       if (!this.weapons.sidearm) this.weapons.giveSidearm('knife');
       if (!this.weapons.drawnSidearm) this.weapons.drawSidearm();
       if (!this.knifeIssued) {
         this.knifeIssued = true;
         this.hud.announce('NO AMMO LEFT — COMBAT KNIFE ISSUED');
-        this.audio.knifeIssue?.();
+        this.events.emit('knife:issued');
       }
-    } else if (this.state === 'playing') {
+    } else {
       this.knifeIssued = false;
     }
+  }
 
-    this.updateStations(dt);
-    // Grenades keep flying, burning and hissing through the restock break too:
-    // a bottle that is still burning at the end of a round stays where it is.
+  // Grenades keep flying, burning and hissing through the restock break too:
+  // a bottle that is still burning at the end of a round stays where it is.
+  stepThrowables(dt) {
     this.throwables.update(dt);
-    // Planted turrets keep watching through the break as well: that is the
-    // point of putting one beside a barricade, it works the compounds while
-    // your hands are busy on boards and your back is against the wall.
-    this.turrets.update(dt);
-    this.base.update(dt, this.round, this.coop?.size || 1);
-    this.base.updateTorches(dt, 1 - this.world.day, P.pos);
+  }
 
-    // Hold E at a broken window to nail boards back up (one every 0.75 s).
+  // Planted turrets keep watching through the break as well: that is the
+  // point of putting one beside a barricade, it works the compounds while
+  // your hands are busy on boards and your back is against the wall.
+  stepTurrets(dt) {
+    this.turrets.update(dt);
+  }
+
+  stepBase(dt) {
+    this.base.update(dt, this.round, this.coop?.size || 1);
+    this.base.updateTorches(dt, 1 - this.world.day, this.player.pos);
+  }
+
+  // Hold E at a broken window to nail boards back up (one every 0.4 s).
+  stepRepair(dt) {
     const ns = this.nearStation;
     if (ns?.kind === 'window' && this.useHeld && this.state === 'playing') {
       this.repairT += dt;
@@ -1277,20 +963,25 @@ export class Game {
     } else {
       this.repairT = SOLO.repairEvery * 0.7; // first board goes up quickly
     }
+  }
 
-    // Name a compound the first time you walk into it.
-    if (this.state === 'playing') {
-      const zi = zoneAt(P.pos.x, P.pos.z);
-      if (zi > 0 && !this.visited.has(zi)) {
-        this.visited.add(zi);
-        this.hud.banner(ZONES[zi].name.toUpperCase(), '');
-      }
+  // Name a compound the first time you walk into it.
+  stepDiscovery() {
+    if (this.state !== 'playing') return;
+    const P = this.player;
+    const zi = zoneAt(P.pos.x, P.pos.z);
+    if (zi > 0 && !this.visited.has(zi)) {
+      this.visited.add(zi);
+      this.hud.banner(ZONES[zi].name.toUpperCase(), '');
     }
+  }
 
-    // HUD
+  // Health, stamina, power-up timers, ammo box, the kit line and the music's danger level.
+  stepHud() {
+    const P = this.player;
     this.hud.setHealth(this.health / this.maxHealth);
     this.hud.setStamina(P.stamina, P.exhausted);
-    this.hud.setPowerups(this.timers);
+    this.hud.setPowerups(this.timers, POWERUPS);
     const w = this.weapons.current;
     if (w) {
       const d = weaponStats(w);
@@ -1305,3 +996,22 @@ export class Game {
     this.audio.setDanger?.(pressure, this.state === 'playing' ? this.health / this.maxHealth : 1);
   }
 }
+
+// The director's frame, in order (see Game.update). The order is load-bearing:
+// enemies move before the player is pushed out of them, the station prompt is
+// picked before a held Use repairs a window, and the HUD reads last.
+export const DIRECTOR_STEPS = [
+  ['death', Game.prototype.stepDeath],
+  ['rounds', Game.prototype.stepRounds],
+  ['enemies', Game.prototype.stepEnemies],
+  ['bodyPush', Game.prototype.stepBodyPush],
+  ['powerups', Game.prototype.stepPowerups],
+  ['knifeIssue', Game.prototype.stepKnifeIssue],
+  ['stations', Game.prototype.updateStations],
+  ['throwables', Game.prototype.stepThrowables],
+  ['turrets', Game.prototype.stepTurrets],
+  ['base', Game.prototype.stepBase],
+  ['repair', Game.prototype.stepRepair],
+  ['discovery', Game.prototype.stepDiscovery],
+  ['hud', Game.prototype.stepHud]
+];

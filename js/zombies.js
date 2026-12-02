@@ -9,6 +9,7 @@ import { WATER_LEVEL } from './world.js';
 import { zoneAt } from './layout.js';
 import { mulberry32 } from './noise.js';
 import { VERMIN, Vermin } from './vermin.js';
+import { ENEMIES } from './enemies.js';
 
 const LIMBS = ['armL', 'armR', 'legL', 'legR'];
 const ease = (k) => k * k * (3 - 2 * k);
@@ -17,25 +18,9 @@ const ease = (k) => k * k * (3 - 2 * k);
 // coop.js), and a new species has to appear here to travel over the wire.
 export const ENEMY_TYPES = ['walker', 'runner', 'sprinter', 'brute', 'spider', 'hound'];
 
-// What a kill is worth beyond the flat 60. A Brute pays the most because it
-// takes the most shots; a critter pays more than a walker because you have
-// to aim under a zombie to hit one and they keep coming when wounded. Solo
-// (game.js) and co-op (coop.js) both call this, so the two paths can never
-// drift apart.
-export function killBonus(z) {
-  if (z.type === 'brute') return 150;
-  const V = VERMIN[z.type];
-  return V ? V.points : 0;
-}
-
-// A humanoid's hit volumes, in the frames of the groups that carry them (the
-// skull centre in z.head, the pelvis and upper chest in z.torso). Critters
-// carry the same fields in their VERMIN entry, so updateHitVolumes below
-// places both body plans with one code path.
-const HUMAN_HIT = {
-  head: [0, 0.115, 0.01], headR: 0.17,
-  bodyA: [0, 0.5, 0.05], bodyB: [0, 0.02, 0.02], bodyR: 0.2
-};
+// What a kill is worth beyond the flat 60: ENEMIES[kind].points. Solo
+// (game.js) and co-op (coop.js) both call this, so they can never drift apart.
+export { killBonus } from './enemies.js';
 
 
 const SHIRTS = [0x5a6b7d, 0x7d5a4a, 0x4f5f3e, 0x8a8a7a, 0x3d3d52, 0x6e2f2f, 0x9a8f6a, 0x2f4f4f];
@@ -360,7 +345,8 @@ export class ZombieManager {
     const zb = {
       ...parts,
       critter,
-      hit: critter ? V : HUMAN_HIT,
+      // every per-kind number the AI and hit code read (see enemies.js)
+      hit: ENEMIES[type],
       // the lens material a wound must never stick to (see addWound)
       eyeMat: critter ? this.vermin.eyeMat : this.eyeMat,
       channels,
@@ -469,7 +455,7 @@ export class ZombieManager {
 
       const s = z.scale;
       const ok = (t) => (t > 0 && t < maxDist ? t : -1);
-      // Radii come from the kind's own anchors (see HUMAN_HIT and VERMIN),
+      // Radii come from the kind's own anchors (see ENEMIES),
       // so a shot at a spider's abdomen is judged by an abdomen-sized capsule.
       const th = z.head.visible ? ok(sphereHit(o, d, z.headC, z.hit.headR * s)) : -1;
       const tb = ok(capsuleHit(o, d, z.bodyA, z.bodyB, z.hit.bodyR * s));
@@ -496,7 +482,7 @@ export class ZombieManager {
     const frac = Math.min(1, amount / z.maxHealth);
     // A brute absorbs a hit; a light critter takes the same hit as a knock
     // sideways or a flip, which is what makes them hard to hit cleanly.
-    const resist = z.type === 'brute' ? 0.4 : z.critter ? z.hit.stagger : 1;
+    const resist = z.hit.stagger;
     z.flinch = Math.min(1, z.flinch + (0.12 + frac * 1.6 + (part === 'head' ? 0.3 : 0)) * resist);
     if (dir && !z.crawler && z.state !== 'climb') {
       const push = (0.06 + frac * 0.5) * resist;
@@ -513,7 +499,7 @@ export class ZombieManager {
     } else if (z.kick[part] !== undefined) z.kick[part] = 1;
     if (point && dir) this.addWound(z, part, point, dir);
 
-    if (z.state === 'attack' && frac > 0.25 && z.type !== 'brute') z.state = z.resume || 'chase'; // big hits interrupt swings
+    if (z.state === 'attack' && frac > 0.25 && !z.hit.armoured) z.state = z.resume || 'chase'; // big hits interrupt swings
     const killed = z.health <= 0;
     // Limbs come off once they've soaked enough damage — or to a big killing blow.
     if (z.lost[part] === false) {
@@ -614,7 +600,7 @@ export class ZombieManager {
       } else {
         z.crawler = true;
         z.crawlK = 0;
-        z.speed = Math.min(z.speed, z.type === 'sprinter' ? 1.4 : 0.95);
+        z.speed = Math.min(z.speed, z.hit.crawlSpeed);
         z.limp = 0;
         if (z.state === 'attack') z.state = z.resume || 'chase';
       }
@@ -890,8 +876,7 @@ export class ZombieManager {
       // takes the wall above the boards (see VERMIN[kind].over)
       if (z.state === 'climb') {
         const W = z.window;
-        const dur = z.critter ? z.hit.climbDur
-          : z.crawler ? 1.4 : z.type === 'sprinter' || z.type === 'runner' ? 0.75 : 1.05;
+        const dur = z.crawler ? 1.4 : z.hit.climbDur;
         z.climbT += dt;
         const k = Math.min(1, z.climbT / dur);
         const e = ease(k);
@@ -899,7 +884,7 @@ export class ZombieManager {
         const gy = world.getHeight(z.pos.x, z.pos.z);
         z.pos.y = gy;
         z.yaw = Math.atan2(-W.nx, -W.nz);
-        z.root.position.set(z.pos.x, gy + Math.sin(k * Math.PI) * (z.critter ? z.hit.climbHop : z.crawler ? 0.35 : 0.6), z.pos.z);
+        z.root.position.set(z.pos.x, gy + Math.sin(k * Math.PI) * (z.crawler ? 0.35 : z.hit.climbHop), z.pos.z);
         z.root.rotation.y = z.yaw;
         if (z.critter) {
           this.vermin.crest(z, k);
@@ -970,8 +955,7 @@ export class ZombieManager {
           z.tearT += dt;
           // seconds per board: a walker needs ~13 s to clear a full window,
           // a hound rips them off with its jaws in about half that time
-          const tearEvery = z.critter ? z.hit.tearEvery
-            : (z.type === 'brute' ? 1.8 : z.type === 'walker' ? 2.6 : 2.1) * (z.crawler ? 1.4 : 1);
+          const tearEvery = z.hit.tearEvery * (z.crawler ? 1.4 : 1);
           if (z.tearT >= tearEvery) {
             z.tearT = 0;
             base.tearBoard(W);
@@ -979,7 +963,7 @@ export class ZombieManager {
           }
         }
         // swipe at a player standing right at the window
-        const reach = z.critter ? z.hit.reach : z.type === 'brute' ? 1.9 : 1.5;
+        const reach = z.critter ? z.hit.reach : z.hit.breachReach;
         if (sameFloor && dist < reach && player.alive && z.state === 'breach') {
           z.state = 'attack';
           z.resume = 'breach';
@@ -1079,14 +1063,14 @@ export class ZombieManager {
           z.pos.x += mx * speed * dt;
           z.pos.z += mz * speed * dt;
         }
-        const reach = z.critter ? z.hit.reach : z.crawler ? 1.5 : z.type === 'brute' ? 1.9 : 1.4;
+        const reach = z.crawler ? 1.5 : z.hit.reach;
         // attack only in the same compound (never through a wall)
         if (z.state === 'chase' && sameFloor && dist < reach && player.alive && zz === pz) {
           z.state = 'attack';
           z.resume = null;
           z.attackT = 0;
           z.attacked = false;
-          z.grabbing = z.type === 'brute' && !z.crawler && !z.lost.armL && !z.lost.armR && !z.grabCooldown;
+          z.grabbing = !!z.hit.grabs && !z.crawler && !z.lost.armL && !z.lost.armR && !z.grabCooldown;
           z.grabVictim = z.grabbing ? player : null;
           z.latched = false;
           // wind-up: an audible warning before the hit lands, voiced by the
@@ -1100,8 +1084,7 @@ export class ZombieManager {
         // A critter telegraphs the same way with its whole body: a hound
         // cracks its jaw and drives the lunge in, a spider rears and stabs.
         z.attackT += dt;
-        const brute = z.type === 'brute';
-        const hitAt = z.critter ? z.hit.hitAt : z.grabbing ? 1.05 : brute ? 0.7 : 0.5;
+        const hitAt = z.grabbing ? z.hit.grabHitAt : z.hit.hitAt;
         z.hitAt = hitAt; // the strike animation reads this (see Vermin.strike)
         if (z.grabbing && z.attackT > 0.35 && !z.latched) {
           z.latched = true;
@@ -1113,7 +1096,7 @@ export class ZombieManager {
           }
         }
         if (!z.resume && z.attackT > hitAt * 0.5 && z.attackT < hitAt && dist > 0.85 && !z.crawler) {
-          const lunge = z.critter ? z.hit.lunge : 1.8;
+          const lunge = z.hit.lunge;
           z.pos.x += mx * lunge * dt;
           z.pos.z += mz * lunge * dt;
         }
@@ -1121,7 +1104,7 @@ export class ZombieManager {
           z.attacked = true;
           const fx = Math.sin(z.yaw), fz = Math.cos(z.yaw);
           const facing = dist > 0.01 ? (dx * fx + dz * fz) / dist : 1;
-          const range = z.critter ? z.hit.range : z.crawler ? 1.7 : brute ? 2.2 : 1.75;
+          const range = z.crawler ? 1.7 : z.hit.range;
           if (sameFloor && dist < range && facing > 0.4 && player.alive && (!z.grabbing || player === z.grabVictim)) {
             const amount = z.damage * (z.crawler ? 0.6 : 1);
             if (ctx.hurt) ctx.hurt(player, amount, z.pos);
@@ -1288,7 +1271,7 @@ export class ZombieManager {
     if (z.state === 'attack') {
       // Wind-up: arms rise high overhead and the body rears back; then a
       // fast downward slam at the moment the hit lands.
-      const hitAt = z.grabbing ? 1.05 : brute ? 0.7 : 0.5;
+      const hitAt = z.grabbing ? z.hit.grabHitAt : z.hit.hitAt;
       const t = z.attackT;
       let arm;
       let lean;

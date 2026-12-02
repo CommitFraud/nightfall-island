@@ -21,7 +21,7 @@ const SPIDER_LEGS = ['l0', 'l1', 'l2', 'l3', 'l4', 'l5', 'l6', 'l7'];
 
 // Everything the director and the manager need about a species in one place:
 // when it starts arriving and how fast that chance grows with the round
-// (first / base / ramp / cap, read by Game.enemyChance), how big and how
+// (roll / first / base / ramp / cap, see enemies.js), how big and how
 // dangerous it is, and how its body gets into the compound. Health and damage
 // are multipliers on the same-round zombie numbers, so the difficulty slider
 // and the Iron Horde daily keep working on critters.
@@ -33,7 +33,7 @@ export const VERMIN = {
     // The critter you meet most: spiders start early and climb to a fifth of
     // all spawns, because they can always get in (they take the wall, not
     // the window). first / base / ramp / cap are read by Game.enemyChance.
-    first: 5, base: 0.09, ramp: 0.016, cap: 0.22,
+    roll: 'own', first: 5, base: 0.09, ramp: 0.016, cap: 0.22,
     health: 0.5, speed: [3.0, 3.8], damage: 24,
     // Attack geometry: a slow rear-up, then a short downward stab.
     reach: 1.1, range: 1.55, hitAt: 0.62, lunge: 1.6,
@@ -52,7 +52,7 @@ export const VERMIN = {
   hound: {
     name: 'ZOMBIE HOUND',
     intro: 'HOUNDS ARE IN THE COMPOUND',
-    first: 8, base: 0.06, ramp: 0.013, cap: 0.16,
+    roll: 'own', first: 8, base: 0.06, ramp: 0.013, cap: 0.16,
     health: 0.8, speed: [3.9, 4.7], damage: 34,
     // A hound snaps without winding up, and it usually arrives with a
     // pack-mate (pack is the odds a second one follows), so two jaws close

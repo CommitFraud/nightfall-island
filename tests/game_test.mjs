@@ -15,6 +15,7 @@ const { WEAPONS, RECOIL, weaponStats, SIDEARM_IDS, GRENADES, POUCH, GADGETS, isM
 const { Throwables } = await import('../js/throwables.js');
 const { Turrets } = await import('../js/turrets.js');
 const { AudioEngine } = await import('../js/audio.js');
+const { Events } = await import('../js/engine/events.js');
 const { KeyBindings, DEFAULT_BINDINGS } = await import('../js/keybinds.js');
 const { LocalSplitInputs, splitViewports } = await import('../js/local_split.js');
 
@@ -464,6 +465,7 @@ for (const [width, height] of [[1919, 1079], [720, 1281]]) {
     run: { turrets: 0 },
     hud: { announce: (t) => announced.push(t), denyFlash: () => {}, setPoints: () => {}, pointsPop: () => {}, turretBinding: 'Q' },
     audio: { deny: () => {}, buy: () => {} },
+    events: new Events({ strict: true }),
     weapons: { inventory: [] },
     turrets: { needsAmmo: () => false, refill: () => false }
   };
@@ -484,8 +486,12 @@ for (const [width, height] of [[1919, 1079], [720, 1281]]) {
   buyer.interact();
   check(buyer.points === T.price - 1 && buyer.turretCredit === 0,
     'A run short of points cannot buy the gadget');
+  const bought = [];
+  buyer.events.on('purchase', (e) => bought.push(e.cost));
+  buyer.events.on('purchase:denied', () => bought.push('denied'));
   buyer.points = T.price;
   buyer.interact();
+  check(bought.join() === String(T.price), 'A purchase emits one purchase event with its cost');
   check(buyer.points === 0 && buyer.turretCredit === 1, 'A purchase spends its points and owes one plant');
   check(announced[announced.length - 1].includes('Q'), 'and the announce names the key that spends it');
   check(buyer.promptFor(bench).cost === null, 'An unspent purchase shows as a plant, not another price');

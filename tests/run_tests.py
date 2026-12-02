@@ -77,6 +77,7 @@ def main():
     commands = [
         [node, "tests/game_test.mjs"],
         [node, "tests/vermin_test.mjs"],
+        [node, "tests/engine_test.mjs"],
         [node, "js/controller_test.js"],
         [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "*_test.py"],
     ]

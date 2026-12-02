@@ -1,4 +1,4 @@
-const BUTTONS = {
+export const BUTTONS = {
   south: 0, east: 1, west: 2, use: 3, swap: 5, aim: 6, fire: 7,
   back: 8, menu: 9, sprint: 10, melee: 11, up: 12, down: 13, left: 14, right: 15
 };

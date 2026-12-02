@@ -1,3 +1,4 @@
+import { STATION_KINDS } from './stations.js';
 import * as THREE from 'three';
 
 const $ = (id) => document.getElementById(id);
@@ -170,10 +171,12 @@ export class HUD {
     this.restart(this.el.announce, 'show');
   }
 
-  setPowerups(timers) {
+  // One pill per running timed power-up (defs: POWERUPS in game.js).
+  setPowerups(timers, defs) {
     let html = '';
-    if (timers.double > 0) html += `<div class="pu">2× POINTS ${Math.ceil(timers.double)}</div>`;
-    if (timers.insta > 0) html += `<div class="pu insta">DEATH TOUCH ${Math.ceil(timers.insta)}</div>`;
+    for (const [id, t] of Object.entries(timers)) {
+      if (t > 0) html += `<div class="pu${defs[id].hudClass ? ` ${defs[id].hudClass}` : ''}">${defs[id].label} ${Math.ceil(t)}</div>`;
+    }
     this.put('pu', this.el.powerups, 'html', html);
   }
 
@@ -356,8 +359,7 @@ export class HUD {
       const ox = s.x - px;
       const oz = s.z - pz;
       if (Math.abs(ox) > lim || Math.abs(oz) > lim) continue;
-      c.fillStyle = s.kind === 'box' ? '#6fe0ff' : s.kind === 'perk' ? '#ff7ad9' : s.kind === 'ammo' ? '#9be05a' :
-        s.kind === 'forge' ? '#b06cff' : s.kind === 'gadget' ? '#57e6a4' : '#e8c27a';
+      c.fillStyle = STATION_KINDS[s.kind].mapColor;
       c.fillRect(CX + ox * S - 3, CY + oz * S - 3, 6, 6);
       c.strokeStyle = 'rgba(0,0,0,0.7)';
       c.strokeRect(CX + ox * S - 3, CY + oz * S - 3, 6, 6);

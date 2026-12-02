@@ -13,16 +13,20 @@ import { createGodRaysPass } from './godrays.js';
 import { Effects } from './effects.js';
 import { WeaponSystem, WEAPONS, rayWorld } from './weapons.js';
 import { ZombieManager } from './zombies.js';
-import { Game } from './game.js';
+import { Game, DIRECTOR_STEPS } from './game.js';
 import { Profile, LOADOUTS, dailyInfo } from './progression.js';
 import { installHeightFog, createGradePass } from './post.js';
 import { Multiplayer, serverInfo } from './multiplayer.js';
-import { configureMap } from './layout.js';
+import { configureMap, STATIONS } from './layout.js';
+import { Engine } from './engine/engine.js';
+import { loadContent } from './engine/content.js';
+import { wireAudioCues } from './audio_cues.js';
 import { Lobby } from './lobby.js';
 import { ControllerHandler, controllerLook } from './controller_support.js';
 import { TouchControls } from './touch.js';
 import { showControllerInput, ControllerMenu, INPUT_NAMES, showControlGuide } from './control_menu.js';
 import { KeyBindings, KeyBindingMenu } from './keybinds.js';
+import { createActions, PAD_ACTIONS, TOUCH_ACTIONS } from './input_actions.js';
 
 installHeightFog(); // must run before any material compiles
 
@@ -77,9 +81,17 @@ const hud = new HUD({
 });
 hud.bakeMap(world);
 
+// The engine: services, the ordered per-frame systems (registered at the
+// bottom of this file) and the event bus. Content is checked before anything
+// is built from it, so a broken table fails here with a readable list.
+const engine = new Engine();
+const content = loadContent(STATIONS);
 const audio = new AudioEngine(); // starts on the first click (browser gesture rule)
-player.onStep = (surface, ratio) => audio.footstep(surface, ratio);
-player.onLand = (inWater) => audio.land(inWater);
+// Old callback slots become events: features listen instead of editing the raiser.
+player.onStep = (surface, ratio) => engine.events.emit('player:step', { surface, ratio });
+player.onLand = (inWater) => engine.events.emit('player:land', { inWater });
+engine.events.on('player:step', ({ surface, ratio }) => audio.footstep(surface, ratio));
+engine.events.on('player:land', ({ inWater }) => audio.land(inWater));
 
 const effects = new Effects(scene, camera);
 // First-person viewmodel: separate scene + camera, composited over the world.
@@ -87,11 +99,14 @@ const vmScene = new THREE.Scene();
 const vmCamera = new THREE.PerspectiveCamera(64, window.innerWidth / window.innerHeight, 0.01, 5);
 const weapons = new WeaponSystem({ camera, world, player, effects, audio, vmScene, vmCamera });
 const zombies = new ZombieManager(scene, world, world.tex);
-const game = new Game({ scene, camera, world, player, weapons, zombies, effects, audio, hud, tex: world.tex });
+const game = new Game({ scene, camera, world, player, weapons, zombies, effects, audio, hud, tex: world.tex, events: engine.events });
+wireAudioCues(engine.events, audio);
 const profile = new Profile();
 game.profile = profile;
 const net = new Multiplayer({ scene, world, player, weapons, effects, audio, hud, game });
-game.onGateOpened = (i) => net.gateOpened(i);
+engine.events.on('gate:opened', ({ index }) => net.gateOpened(index));
+for (const [name, service] of Object.entries({ renderer, scene, camera, world, player, hud, audio, effects,
+  vmScene, vmCamera, weapons, zombies, game, profile, net, content })) engine.provide(name, service);
 
 // Initialize controller support
 const controllerHandler = new ControllerHandler();
@@ -390,7 +405,7 @@ function captureMouse() {
   } catch { /* Pointer lock is optional. */ }
 }
 
-game.onGameOver = (stats) => {
+engine.events.on('game:over', (stats) => {
   const R = stats.records;
   $('goRounds').textContent = `${stats.mode === 'daily' ? `Daily · ${stats.daily.mod.name} — ` : ''}Reached round ${stats.round}`;
   const mins = Math.floor(stats.time / 60);
@@ -416,7 +431,7 @@ game.onGameOver = (stats) => {
   $('goUnlock').textContent = stats.unlocked.length ? `Loadout unlocked: ${stats.unlocked.join(', ')}` : '';
   if (document.pointerLockElement) document.exitPointerLock();
   else openMenu();
-};
+});
 
 document.addEventListener('pointerlockchange', () => {
   if (inputMode !== 'mouse') return;
@@ -469,7 +484,9 @@ $('btnReset').addEventListener('click', () => settings.reset());
 world.collectWetMaterials(scene);
 
 // Handy for tinkering from the browser console.
-window.game = { THREE, scene, camera, renderer, composer, world, player, settings, hud, audio, weapons, zombies, director: game, effects, net };
+engine.provide('composer', composer);
+engine.provide('settings', settings);
+window.game = { THREE, scene, camera, renderer, composer, world, player, settings, hud, audio, weapons, zombies, director: game, effects, net, engine };
 window.game.unpause = () => closeMenu(); // play without pointer lock (debugging)
 
 // --- input ---------------------------------------------------------------
@@ -505,6 +522,8 @@ const controllerMenu = new ControllerMenu($('gamepadKeyboard'));
 let smoothedPadLook = [0, 0];
 let padSprint = false;
 let padCrouch = false;
+// Every device's one-shot presses go through one map (input_actions.js).
+const act = createActions(engine.events, { game, weapons });
 const touch = new TouchControls($('touchControls'), {
   pause: openMenu,
   chat: openChat,
@@ -516,13 +535,8 @@ const touch = new TouchControls($('touchControls'), {
     if (weapons.trigger) weapons.triggerPressed = true;
   },
   aim: (held) => { weapons.ads = held && canAct(); },
-  reload: (held) => { if (held && canAct()) weapons.reload(); },
-  melee: (held) => { if (held && canAct()) weapons.melee(); },
-  sidearm: (held) => { if (held && canAct()) weapons.sidearmKey(); },
-  throw: (held) => { if (held && canAct()) weapons.throwGrenade(); },
-  switch: (held) => { if (held && canAct()) weapons.cycle(1); },
-  throwslot: (held) => { if (held && canAct()) weapons.cycleThrowable(); },
-  use: (held) => { if (held && canAct()) game.interact(); }
+  ...Object.fromEntries(Object.entries(TOUCH_ACTIONS).map(([button, action]) =>
+    [button, (held) => { if (held && canAct()) act(action, 'touch'); }]))
 });
 
 function refreshControlGuide() {
@@ -625,15 +639,7 @@ function handleMouseAction(action, held, repeat = false) {
     game.plantTurret();
     return;
   }
-  if (action === 'reload') weapons.reload();
-  if (action === 'interact') game.interact();
-  if (action === 'melee') weapons.melee();
-  if (action === 'sidearm') weapons.sidearmKey();
-  if (action === 'throw') weapons.throwGrenade();
-  if (action === 'placeTurret') game.turretKey();
-  if (action === 'slot1') weapons.select(0);
-  if (action === 'slot2') weapons.select(1);
-  if (action === 'slot3') weapons.cycleThrowable();
+  act(action, 'mouse');
 }
 
 function pressBoundInput(code, action, repeat) {
@@ -706,7 +712,7 @@ document.addEventListener('mousedown', (e) => {
 document.addEventListener('mouseup', (e) => releaseBoundInput(`Mouse${e.button}`));
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('wheel', (e) => {
-  if (inputMode === 'mouse' && canAct()) weapons.cycle(e.deltaY > 0 ? 1 : -1);
+  if (inputMode === 'mouse' && canAct()) act(e.deltaY > 0 ? 'nextWeapon' : 'prevWeapon', 'wheel');
 }, { passive: true });
 
 window.addEventListener('resize', () => {
@@ -819,7 +825,17 @@ window.game.step = (seconds, render = false) => {
   for (let t = 0; t < seconds; t += 1 / 30) frame(1 / 30, render);
 };
 
+// One frame = one engine.step. The body that used to live here is split into
+// named systems below, registered in the exact order it ran, so behaviour is
+// unchanged while new features slot in as systems of their own:
+//   engine.addSystem({ name: 'myFeature', phase: 'simulate', update(f) { ... } })
+// f carries { realDt, render, elapsed } plus what earlier systems put on it
+// (dt, waiting, padMotion).
 function frame(realDt, render = true, elapsed = realDt) {
+  engine.step({ realDt, render, elapsed });
+}
+
+engine.addSystem({ name: 'inputDevices', phase: 'input', update(f) {
   // Loaded while the window had no size (minimised / hidden): fix the
   // projection as soon as there is one, or the view stays blank.
   if (!Number.isFinite(camera.aspect) && window.innerHeight > 0) window.dispatchEvent(new Event('resize'));
@@ -836,29 +852,47 @@ function frame(realDt, render = true, elapsed = realDt) {
   lastControllerSignature = controllerSignature;
   if (!pages.controls.hidden && guideMode === 'controller') showControllerInput(controllerHandler);
   player.lookScale = THREE.MathUtils.lerp(1, adsSensitivity, weapons.adsT);
-  const padMotion = inputMode === 'controller' && controllerUsable ? handleControllerInput(Math.min(elapsed, 0.1)) : null;
+  f.padMotion = inputMode === 'controller' && controllerUsable ? handleControllerInput(Math.min(f.elapsed, 0.1)) : null;
+} });
+
+engine.addSystem({ name: 'clock', phase: 'input', update(f) {
   // a shared world can't be paused: only your own controls stop
-  const waiting = staging();
-  const dt = waiting || (paused && !net.connected) ? 0 : realDt;
-  if (paused || waiting || game.downed) keys.clear();
-
+  f.waiting = staging();
+  f.dt = f.waiting || (paused && !net.connected) ? 0 : f.realDt;
+  if (paused || f.waiting || game.downed) keys.clear();
   // Title screen: slow pan until the first Play.
-  if (!started) player.yaw += realDt * 0.04;
-
+  if (!started) player.yaw += f.realDt * 0.04;
   // Aiming slows you down and lowers mouse speed.
   player.moveScale = 1 - weapons.adsT * 0.35;
-
   if (game.downed) player.moveScale = 0;
-  const motion = canAct() ? (touchMode ? touch : padMotion) : null;
-  player.update(dt, inputMode === 'mouse' && canAct() ? keys : noKeys, world.day, motion);
+} });
+
+engine.addSystem({ name: 'player', update(f) {
+  const motion = canAct() ? (touchMode ? touch : f.padMotion) : null;
+  player.update(f.dt, inputMode === 'mouse' && canAct() ? keys : noKeys, world.day, motion);
   touch.jumpQueued = false;
-  world.update(dt, player.pos, camera);
+} });
+
+engine.addSystem({ name: 'world', update(f) { world.update(f.dt, player.pos, camera); } });
+
+engine.addSystem({ name: 'directorInput', update(f) {
   game.useHeld = canAct() && (inputMode === 'mouse' ? keys.has('interact')
-    : touchMode ? touch.held.has('use') : !!padMotion?.use);
-  if (!waiting) game.update(dt, paused && !net.connected ? 0 : elapsed);
+    : touchMode ? touch.held.has('use') : !!f.padMotion?.use);
+  f.roundDt = paused && !net.connected ? 0 : f.elapsed;
+} });
+// The director's frame, one system per step (see DIRECTOR_STEPS in game.js).
+// None of them run while a co-op lobby is still waiting for the host.
+for (const [name, step] of DIRECTOR_STEPS) {
+  engine.addSystem({ name: `director.${name}`, enabled: (f) => !f.waiting,
+    update: (f) => step.call(game, f.dt, f.roundDt) });
+}
+engine.addSystem({ name: 'shadowCasters', update() {
   // Zombies are the only casters that can move between frames; tell the world
   // so it knows whether the shadow maps have to be re-rendered this frame.
   world.noteMovingCasters(zombies.list.length > 0);
+} });
+
+engine.addSystem({ name: 'viewmodelLighting', update() {
   weapons.setLighting({
     sunDir: world.sun.position.clone().sub(world.sunTarget.position).normalize(),
     sunColor: world.sun.color,
@@ -870,31 +904,36 @@ function frame(realDt, render = true, elapsed = realDt) {
     env: scene.environment,
     night: 1 - world.day
   });
-  if (touchMode) {
-    weapons.ads = canAct() && touch.held.has('aim');
-    const range = weapons.def?.range;
-    let autoShot = false;
-    if (weapons.ads && settings.get('touchAutoFire') && weapons.adsT >= 0.65 &&
-        range && weapons.state === 'idle' && weapons.current?.mag > 0) {
-      camera.getWorldPosition(sightOrigin);
-      camera.getWorldDirection(camDir);
-      const obstacle = rayWorld(world, sightOrigin, camDir, range);
-      autoShot = !!zombies.raycast(sightOrigin, camDir, obstacle);
-    }
-    weapons.trigger = canAct() && (touch.held.has('fire') || autoShot);
-    if (autoShot) weapons.triggerPressed = true;
-  }
-  weapons.update(dt, { enabled: canAct() }, 1 - world.day);
-  net.update(realDt);
-  $('scope').classList.toggle('on', !!weapons.scoped && !paused && game.state === 'playing');
-  effects.update(dt);
-  hud.update(realDt, camera);
+} });
 
+engine.addSystem({ name: 'touchTrigger', enabled: () => touchMode, update() {
+  weapons.ads = canAct() && touch.held.has('aim');
+  const range = weapons.def?.range;
+  let autoShot = false;
+  if (weapons.ads && settings.get('touchAutoFire') && weapons.adsT >= 0.65 &&
+      range && weapons.state === 'idle' && weapons.current?.mag > 0) {
+    camera.getWorldPosition(sightOrigin);
+    camera.getWorldDirection(camDir);
+    const obstacle = rayWorld(world, sightOrigin, camDir, range);
+    autoShot = !!zombies.raycast(sightOrigin, camDir, obstacle);
+  }
+  weapons.trigger = canAct() && (touch.held.has('fire') || autoShot);
+  if (autoShot) weapons.triggerPressed = true;
+} });
+
+engine.addSystem({ name: 'weapons', update(f) { weapons.update(f.dt, { enabled: canAct() }, 1 - world.day); } });
+engine.addSystem({ name: 'network', update(f) { net.update(f.realDt); } });
+engine.addSystem({ name: 'scope', update() {
+  $('scope').classList.toggle('on', !!weapons.scoped && !paused && game.state === 'playing');
+} });
+engine.addSystem({ name: 'effects', update(f) { effects.update(f.dt); } });
+
+engine.addSystem({ name: 'hud', phase: 'present', update(f) {
+  hud.update(f.realDt, camera);
   audio.setDay(world.day);
   audio.setRain(world.rain);
-  audio.ambience(dt);
-  hud.tickFps(realDt);
-
+  audio.ambience(f.dt);
+  hud.tickFps(f.realDt);
   // Dynamic crosshair: the gap reflects current weapon spread.
   const d = weapons.def;
   if (d) {
@@ -902,13 +941,15 @@ function frame(realDt, render = true, elapsed = realDt) {
     const px = (spread / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) * (window.innerHeight / 2);
     hud.setCrosshair(4 + px, weapons.adsT < 0.6 && weapons.sprintT < 0.5 && game.state === 'playing');
   }
-
   camera.getWorldDirection(camDir);
   hud.drawMinimap(player.pos.x, player.pos.z, camDir.x, camDir.z, world, {
     zombies: zombies.list, stations: game.stations, base: game.base, players: net.markers(),
     turrets: game.turrets.list
   });
+} });
 
+// Last on purpose (order 100): a feature's present-phase system still runs before the frame is drawn.
+engine.addSystem({ name: 'render', phase: 'present', order: 100, update(f) {
   // God rays: aim the radial blur at the sun's screen position.
   sunNDC.copy(world.sunDisc.position).project(camera);
   const onScreen = sunNDC.z < 1 && Math.abs(sunNDC.x) < 1.6 && Math.abs(sunNDC.y) < 1.6;
@@ -919,12 +960,11 @@ function frame(realDt, render = true, elapsed = realDt) {
   } else {
     godRaysPass.enabled = false;
   }
-
-  gradePass.uniforms.uTime.value += realDt;
+  gradePass.uniforms.uTime.value += f.realDt;
   gradePass.uniforms.uNight.value = 1 - world.day;
   renderer.getDrawingBufferSize(gradePass.uniforms.uRes.value);
-  if (render) composer.render();
-}
+  if (f.render) composer.render();
+} });
 
 function handleControllerInput(dt) {
   const pad = controllerHandler;
@@ -971,15 +1011,11 @@ function handleControllerInput(dt) {
     if (padCrouch) padSprint = false;
   }
   if (pad.pressed('fire')) weapons.triggerPressed = true;
-  if (pad.pressed('west')) weapons.reload();
-  if (pad.pressed('use')) game.interact();
-  if (pad.pressed('melee')) weapons.melee();
-  if (pad.pressed('sidearm')) weapons.sidearmKey();
-  if (pad.pressed('throw')) weapons.throwGrenade();
-  if (pad.pressed('swap') || pad.pressed('right')) weapons.cycle(1);
-  if (pad.pressed('left')) weapons.cycle(-1);
-  // The free d-pad direction picks which grenade the shoulder button throws.
-  if (pad.pressed('down')) weapons.cycleThrowable();
+  // One-shot buttons (PAD_ACTIONS); the free d-pad direction picks which
+  // grenade the shoulder button throws.
+  const pressed = new Set();
+  for (const button in PAD_ACTIONS) if (pad.pressed(button)) pressed.add(PAD_ACTIONS[button]);
+  for (const action of pressed) act(action, 'pad');
   smoothedPadLook = controllerLook(pad.look, smoothedPadLook, dt, settings.get('padCurve'),
     settings.get('padSmoothing') * 0.0015, settings.get('padOuter') / 100);
   const ads = THREE.MathUtils.lerp(1, settings.get('padADS') / 100, weapons.adsT);

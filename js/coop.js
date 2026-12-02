@@ -8,6 +8,7 @@ import { mulberry32 } from './noise.js';
 // One list of enemy kinds for both sides of the wire (see zombies.js), so a
 // new species cannot be spawnable solo and unserializable in a hosted game.
 import { ENEMY_TYPES, killBonus } from './zombies.js';
+import { PERKS } from './game.js';
 
 const SNAPSHOT_EVERY = 1 / 12;
 const BLEED_OUT = 35;   // seconds before a downed player is out for the round
@@ -144,19 +145,19 @@ export class Coop {
       g.hud.setRound(s.r, true);
       if (!onBreak && s.r > 0) {
         g.hud.banner(`ROUND ${s.r}`);
-        g.audio.roundStart?.(s.r);
+        g.events.emit('round:start', { round: s.r });
       }
     }
     if (onBreak && !this.wasBreak && s.r > 0) {
       g.hud.banner(`ROUND ${s.r} SURVIVED`, 'Restock while you can');
-      g.audio.roundEnd?.();
+      g.events.emit('round:end', { round: s.r });
       this.newRound();
     }
     this.wasBreak = onBreak;
     g.intermission = s.i;
     if (!onBreak && s.surge && !g.lastStand) {
       g.hud.announce('FINAL SURGE');
-      g.audio.finalSurge?.();
+      g.events.emit('round:surge', { round: s.r });
       g.lastStand = true;
     }
     if (onBreak || !s.surge) g.lastStand = false;
@@ -224,7 +225,7 @@ export class Coop {
     g.effects.blood(point, dir || new THREE.Vector3(0, 1, 0), false);
     if (dir) g.zombies.addWound(z, part, point, dir);
     z.flinch = Math.min(1, z.flinch + 0.35);
-    g.audio.hit?.(part === 'head', false);
+    g.events.emit('enemy:hit', { enemy: z, part, killed: false, damage: dmg, weaponId });
     g.hud.hitmarker(false, part === 'head');
     if (g.damageNumbers) g.hud.damageNumber(point, dmg, part === 'head', g.timers.insta > 0);
     this.net.send({
@@ -325,7 +326,7 @@ export class Coop {
     g.weapons.trigger = false;
     g.weapons.ads = false;
     g.hud.banner('YOU’RE DOWN', 'A teammate can revive you (hold E beside you)');
-    g.audio.death?.();
+    g.events.emit('player:downed');
   }
 
   standUp() {
@@ -387,7 +388,7 @@ export class Coop {
       if (this.bleed <= 0) this.out = true;
     }
     const o = g.useHeld ? this.nearbyDowned() : null;
-    this.reviveT = o ? this.reviveT + dt * (g.perks.has('quickhands') ? 2 : 1) : 0;
+    this.reviveT = o ? this.reviveT + dt * [...g.perks].reduce((m, p) => m * (PERKS[p].reviveMult ?? 1), 1) : 0;
     if (o && this.reviveT >= REVIVE_TIME) {
       this.reviveT = 0;
       o.down = 0;

@@ -1047,7 +1047,7 @@ export function buildThrowable(id) {
   return g;
 }
 
-const BUILDERS = { pistol, smg, shotgun, rifle, dmr, lmg, plasma,
+export const BUILDERS = { pistol, smg, shotgun, rifle, dmr, lmg, plasma,
   marshal: pistol, courier: smg, breach: shotgun, sentinel: rifle, surveyor: dmr,
   knife, machete, crowbar };
 const VARIANT_FINISH = { marshal: 0x58666b, courier: 0x6b674e, breach: 0x673d32, sentinel: 0x386151, surveyor: 0x454e74 };
