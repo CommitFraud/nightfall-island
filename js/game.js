@@ -126,7 +126,8 @@ export class Game {
   // --- lifecycle -----------------------------------------------------------
   reset() {
     // a run abandoned with "Restart" still counts toward unlocks
-    if (this.run && (this.state === 'playing' || this.state === 'dying') && this.round > 0) this.profile?.record(this.summary());
+    if (this.run && !this.cheated && (this.state === 'playing' || this.state === 'dying') && this.round > 0) this.profile?.record(this.summary());
+    this.cheated = false;
     if (this.savedTime) {
       this.world.timeOfDay = this.savedTime.tod;
       this.world.freezeTime = this.savedTime.freeze;
@@ -267,7 +268,7 @@ export class Game {
 
   // Save unlock progress while playing and announce new loadouts at once.
   trackProgress() {
-    if (this.state !== 'playing' || !this.profile || this.round === 0) return;
+    if (this.state !== 'playing' || !this.profile || this.round === 0 || this.cheated) return;
     const names = this.profile.track({ round: this.round, kills: this.kills, headshots: this.headshots, boards: this.run.boards });
     if (names.length) {
       this.hud.announce(`LOADOUT UNLOCKED: ${names.join(', ').toUpperCase()}`);
@@ -286,8 +287,19 @@ export class Game {
 
   // --- rounds -----------------------------------------------------------
   // How many can be attacking at once, and how fast they arrive.
+  // Ramps with the round up to a hard ceiling of 32 per player.
   maxAlive(n) {
-    return Math.round(Math.min(14, 3 + Math.ceil(n * 0.9)) * (1 + 0.35 * ((this.coop?.size || 1) - 1)));
+    const players = this.coop?.size || 1;
+    return Math.min(32 * players, players * (4 + 2 * n));
+  }
+
+  // Windows of every unlocked room that no living enemy is coming in through,
+  // or null when each unlocked room already has an attacker at its windows.
+  uncoveredRoomWindows() {
+    const covered = new Set();
+    for (const z of this.zombies.list) if (z.state !== 'dead' && z.window) covered.add(z.window.zone);
+    const wins = this.base.activeWindows().filter((w) => !covered.has(w.zone));
+    return wins.length ? wins : null;
   }
 
   spawnInterval(n) {
@@ -357,7 +369,9 @@ export class Game {
   // of an unlocked compound (windows near the player are favoured).
   findSpawn(random = Math.random, recovering = false) {
     const p = this.coop ? this.coop.spawnFocus() : this.player.pos;
-    const win = recovering ? this.base.nearestWindow(p) : this.base.pickWindow(p, random);
+    const room = recovering ? null : this.uncoveredRoomWindows();
+    const win = recovering ? this.base.nearestWindow(p)
+      : room ? room[Math.floor(random() * room.length)] : this.base.pickWindow(p, random);
     return win ? { ...win.spawn, window: win } : null;
   }
 
@@ -578,6 +592,7 @@ export class Game {
   }
 
   damagePlayer(amount, from) {
+    if (this.cheats?.god) return;
     if (!this.player.alive || this.downed || this.state !== 'playing') return;
     this.health -= amount;
     this.regenDelay = 2.8;
@@ -599,6 +614,7 @@ export class Game {
   }
 
   grabPlayer(from) {
+    if (this.cheats?.god) return;
     if (!this.player.alive || this.downed || this.state !== 'playing' || this.player.grabTime > 0) return;
     this.player.grabbed(from);
     this.hud.announce('GRABBED');
@@ -810,7 +826,7 @@ export class Game {
     if (this.deathT > 2.4) {
       this.state = 'gameover';
       const stats = this.summary();
-      const outcome = this.profile?.record(stats) || { records: {}, unlocked: [] };
+      const outcome = (!this.cheated && this.profile?.record(stats)) || { records: {}, unlocked: [] };
       this.reset();
       this.state = 'gameover';
       this.events.emit('game:over', { ...stats, ...outcome });

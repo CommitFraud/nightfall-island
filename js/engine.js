@@ -64,8 +64,10 @@ export class Engine {
   // this frame (dt, flags, values one system computes for a later one).
   step(frame) {
     this.frameCount++;
+    const timings = this.timings; // Map set by the dev console's stats overlay; null = no timing cost
     for (const s of this.systems) {
-      if (s.enabled && !s.enabled(frame, this)) continue;
+      if (s.enabled && !s.enabled(frame, this)) { timings?.delete(s.name); continue; }
+      const t0 = timings ? performance.now() : 0;
       try {
         s.update(frame, this);
       } catch (error) {
@@ -76,6 +78,7 @@ export class Engine {
           this.events.emit('engine:systemError', { system: s.name, error });
         }
       }
+      if (timings) timings.set(s.name, performance.now() - t0);
     }
     return frame;
   }

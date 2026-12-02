@@ -6,7 +6,52 @@ import * as THREE from 'three';
 import { torsoGeo, headGeo, thighGeo, shinGeo, upperArmGeo, forearmGeo, neckGeo, handGeo, shoeGeo, jawGeo, teethGeo, garment, hemAt, holes, makeTorn } from './zombiebody.js';
 import { glowSprite } from './sprites.js';
 import { WATER_LEVEL } from './world.js';
-import { zoneAt } from './layout.js';
+import { zoneAt, WALLS } from './layout.js';
+
+// Headings tried, in radians off the line to the target: straight first, then
+// wider and wider either side, so the clear path kept is the one closest to
+// the player.
+const FEELERS = [0, 0.35, 0.7, 1.05, 1.4, 1.75];
+const FEEL_STEP = 0.7; // metres between probe points
+const FEEL_R = 0.38; // body radius probed (the push-out uses 0.3)
+
+// Would a body of radius r standing at (x, z) be inside a compound wall or a
+// collider (trunk, rock, station, turret, loft post at its height)?
+export function blockedAt(world, x, z, r, y = 0, stature = 1.8) {
+  for (const w of WALLS) {
+    if (w.type === 'gate' && w.open) continue;
+    const u = w.axis === 'x' ? z : x; // along the wall
+    const v = w.axis === 'x' ? x : z; // across it
+    const du = u < w.a ? w.a - u : u > w.b ? u - w.b : 0;
+    if (du * du + (v - w.c) ** 2 < r * r) return true;
+  }
+  for (const c of world.nearColliders(x, z)) {
+    if (c.y !== undefined && (y >= c.y + c.top - 0.01 || y + stature <= c.y)) continue;
+    if ((c.x - x) ** 2 + (c.z - z) ** 2 < (c.r + r) ** 2) return true;
+  }
+  return false;
+}
+
+// Angle to turn the heading (mx, mz) by so the next `len` metres are clear,
+// preferring `side` on ties; 0 when straight is clear or nothing is.
+export function clearHeading(world, pos, mx, mz, len, side = 1, stature = 1.8) {
+  if (len < FEEL_STEP + 0.4) return 0;
+  for (const base of FEELERS) {
+    for (const sign of base ? [side, -side] : [1]) {
+      const a = base * sign;
+      const c = Math.cos(a), s = Math.sin(a);
+      const hx = mx * c - mz * s, hz = mx * s + mz * c;
+      let free = true;
+      // stop short of the goal: the player (or a window's approach point) may
+      // stand right against a wall or a trunk, and that must not read as blocked
+      for (let d = FEEL_STEP; d <= len - 0.4 && free; d += FEEL_STEP) {
+        free = !blockedAt(world, pos.x + hx * d, pos.z + hz * d, FEEL_R, pos.y, stature);
+      }
+      if (free) return a;
+    }
+  }
+  return 0;
+}
 import { mulberry32 } from './noise.js';
 import { VERMIN, Vermin } from './vermin.js';
 import { ENEMIES } from './enemies.js';
@@ -1015,6 +1060,22 @@ export class ZombieManager {
         }
         z.lastDist = dl;
       }
+      // Feelers: re-pick a few times a second the clear heading nearest the
+      // target, so walls, trunks and stations are walked around, not into.
+      if (z.state === 'chase' || z.state === 'approach') {
+        z.feelT = (z.feelT ?? Math.random() * 0.15) - dt;
+        if (z.feelT <= 0) {
+          z.feelT = 0.15;
+          z.feelA = clearHeading(world, z.pos, mx, mz, Math.min(3 * FEEL_STEP + 0.4, dl), z.feelSide || 1, z.stature);
+          if (z.feelA) z.feelSide = Math.sign(z.feelA); // keep going round the same side
+        }
+        if (z.feelA) {
+          const c = Math.cos(z.feelA), s = Math.sin(z.feelA);
+          [mx, mz] = [mx * c - mz * s, mx * s + mz * c];
+        }
+      } else {
+        z.feelA = 0;
+      }
       if (z.detourT > 0 && z.state !== 'breach') {
         z.detourT -= dt;
         const a = 1.2 * z.detourSide;
@@ -1147,7 +1208,7 @@ export class ZombieManager {
       z.pos.z = THREE.MathUtils.clamp(z.pos.z, -195, 195);
       z.pos.y = world.floorAt(z.pos);
 
-      const targetYaw = faceYaw ?? (direct || z.state === 'attack' ? Math.atan2(dx, dz) : Math.atan2(mx, mz));
+      const targetYaw = faceYaw ?? ((direct && !z.feelA) || z.state === 'attack' ? Math.atan2(dx, dz) : Math.atan2(mx, mz));
       let dy = targetYaw - z.yaw;
       dy = Math.atan2(Math.sin(dy), Math.cos(dy));
       z.yaw += dy * Math.min(1, dt * (z.crawler ? 3 : 6));

@@ -13,6 +13,8 @@
 //   mech  [[t, Hz, s, level, Q], ...] the action cycling, heard only at the gun
 // Automatic guns keep to one mech click and short tails: they fire ten times a
 // second, so every layer is paid for on every round.
+import { renderGunBank } from './gun_bank.js';
+
 const GUN_REPORTS = {
   // 9 mm service pistol: a quick, mid-bright pop, little weight, a slide that
   // snaps back and forward, and a brass case tinkling down a moment later.
@@ -264,6 +266,15 @@ export class AudioEngine {
     this.rainPat.gain.value = 0;
     patSrc.connect(this.rainPatF).connect(this.rainPat).connect(this.ambBus);
     patSrc.start();
+
+    // Guns get their own bus with a peak limiter, so stacked rounds and their
+    // tails never clip the mix but a single shot keeps its full punch.
+    const comp = new DynamicsCompressorNode(ctx, { threshold: -4, knee: 2, ratio: 20, attack: 0.001, release: 0.12 });
+    this.gunBus = ctx.createGain();
+    this.gunBus.connect(comp).connect(this.sfxBus);
+    this.gunBank = {};
+    renderGunBank((kind, entry) => { this.gunBank[kind] = entry; })
+      .catch((e) => console.warn('Gun sound bank failed, using live synthesis:', e));
 
     this.ctx = ctx; // set only after everything initialized cleanly
   }
@@ -531,11 +542,40 @@ export class AudioEngine {
     o.stop(s + dur + 0.05);
   }
 
+  lowpass(freq) {
+    return new BiquadFilterNode(this.ctx, { type: 'lowpass', frequency: freq });
+  }
+
   // forged: the upgraded gun keeps its voice but is pitched down, punches
   // harder, carries further and gets a sub-bass drop under the thump.
   gun(kind, { distance = 0, pan = 0, covered = false, forged = false } = {}) {
     if (!this.ctx) return;
     const gain = (0.94 + Math.random() * 0.12) / (1 + distance * 0.11);
+    const bank = this.gunBank?.[kind];
+    if (bank) {
+      // The rendered report (js/gun_bank.js): one buffer, round-robin through
+      // its variations. Forged plays it slower: lower, longer, heavier.
+      const ctx = this.ctx;
+      const rate = (forged ? 0.88 : 1) * (0.985 + Math.random() * 0.03);
+      const play = (buf, vol) => {
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.playbackRate.value = rate;
+        const g = ctx.createGain();
+        g.gain.value = vol;
+        let node = src.connect(g);
+        if (distance > 3) node = node.connect(this.lowpass(16000 / (1 + distance * 0.05)));
+        if (pan) node = node.connect(new StereoPannerNode(ctx, { pan }));
+        node.connect(this.gunBus);
+        src.start();
+      };
+      const set = covered ? bank.indoor : bank.outdoor;
+      bank.next = (bank.next + 1) % set.length;
+      play(set[bank.next], bank.vol * gain * (forged ? 1.12 : 1));
+      if (bank.mech && distance < 3) play(bank.mech, 0.5);
+      return;
+    }
+    // Live synthesis: used until the bank has rendered (and by the node tests).
     const air = 1 / (1 + distance * 0.016); // distance eats the top end first
     const low = forged ? 0.86 : 1;
     const heft = forged ? 1.25 : 1;
@@ -843,10 +883,29 @@ export class AudioEngine {
 
   // --- base: barricades and gates -----------------------------------------
   boardBreak(vol = 1) {
-    // splintering crack + a dull wooden knock
-    this.noiseHit({ dur: 0.16, vol: 0.45 * vol, type: 'bandpass', freq: 1300 + Math.random() * 500, freqEnd: 500, q: 1.4 });
-    this.noiseHit({ t: 0.02, dur: 0.3, vol: 0.25 * vol, type: 'lowpass', freq: 600, q: 0.8 });
-    this.tone({ dur: 0.14, vol: 0.18 * vol, type: 'triangle', freq: 150 + Math.random() * 40, freqEnd: 90 });
+    // A zombie wrenching a board off: nails squeal and the wood strains,
+    // it splinters free with a crack, then clatters to the ground.
+    const v = vol;
+    const j = () => 0.85 + Math.random() * 0.3;
+    // strain: resonant wood groan + nail squeal
+    this.noiseHit({ dur: 0.28, vol: 0.22 * v, type: 'bandpass', freq: 380 * j(), freqEnd: 520, q: 7 });
+    this.tone({ t: 0.02, dur: 0.2, vol: 0.05 * v, type: 'sawtooth', freq: 1100 * j(), freqEnd: 1700, attack: 0.04 });
+    this.tone({ t: 0.04, dur: 0.16, vol: 0.035 * v, type: 'square', freq: 1650 * j(), freqEnd: 2300, attack: 0.03 });
+    // the rip: a main crack plus a spray of splinters
+    const r = 0.2 + Math.random() * 0.05;
+    this.noiseHit({ t: r, dur: 0.22, vol: 0.55 * v, type: 'bandpass', freq: 1500 * j(), freqEnd: 420, q: 1.2 });
+    this.noiseHit({ t: r, dur: 0.05, vol: 0.4 * v, type: 'highpass', freq: 3200 });
+    for (let i = 0; i < 5; i++) {
+      this.noiseHit({ t: r + 0.02 + i * (0.018 + Math.random() * 0.02), dur: 0.035, vol: (0.22 - i * 0.03) * v,
+        type: 'bandpass', freq: 2200 + Math.random() * 2600, q: 3 });
+    }
+    this.tone({ t: r, dur: 0.16, vol: 0.2 * v, type: 'triangle', freq: 160 * j(), freqEnd: 85 });
+    // clatter: hits the ground and bounces twice, each knock quieter
+    const g = r + 0.32 + Math.random() * 0.08;
+    [[0, 1], [0.11, 0.55], [0.19, 0.3]].forEach(([dt, k]) => {
+      this.tone({ t: g + dt, dur: 0.09, vol: 0.22 * k * v, type: 'triangle', freq: (210 + Math.random() * 60) * (1 + dt), freqEnd: 120 });
+      this.noiseHit({ t: g + dt, dur: 0.12, vol: 0.28 * k * v, type: 'lowpass', freq: 900, q: 1 });
+    });
   }
 
   boardFix() {

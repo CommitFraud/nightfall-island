@@ -116,6 +116,38 @@ check(routeGraphs.size >= 20, 'Room graph changes beyond rotation and wall posit
 check(weaponPlacements.size >= 100, 'Weapon placement changes between runs');
 for (let round = 1; round <= 150; round++) {
   check(Game.prototype.roundDuration(round) === 60 + (round - 1) * 25, `Round ${round}: duration`);
+  for (const size of [1, 2, 4]) {
+    const cap = Game.prototype.maxAlive.call({ coop: { size } }, round);
+    check(cap <= 32 * size && (round < 14 || cap === 32 * size), `Round ${round}: ${size}-player alive cap`);
+  }
+  check(Game.prototype.zombieHealth.call({ rules: { hp: 1 } }, round + 1) >
+    Game.prototype.zombieHealth.call({ rules: { hp: 1 } }, round), `Round ${round}: zombies get tougher`);
+}
+{
+  // Every unlocked room, occupied or not, gets enemies at its own windows.
+  const roomA = [{ zone: 0 }, { zone: 0 }];
+  const roomB = { zone: 1 };
+  const g = { base: { activeWindows: () => [...roomA, roomB] }, zombies: { list: [{ state: 'walk', window: roomB }] } };
+  check(Game.prototype.uncoveredRoomWindows.call(g)?.length === 2, 'Uncovered room offers its own windows');
+  g.zombies.list.push({ state: 'walk', window: roomA[1] });
+  check(Game.prototype.uncoveredRoomWindows.call(g) === null, 'All rooms covered: no forced spawn');
+  g.zombies.list[0].state = 'dead';
+  check(Game.prototype.uncoveredRoomWindows.call(g)?.[0] === roomB, 'A dead attacker does not cover its room');
+}
+{
+  // Zombie feelers: straight when clear, turn off a trunk or a wall in the way.
+  const { clearHeading } = await import('../js/zombies.js');
+  const far = { x: 900, y: 0, z: 900 };
+  const open = { nearColliders: () => [] };
+  check(clearHeading(open, far, 1, 0, 2.5) === 0, 'Feelers: clear path goes straight');
+  const tree = { nearColliders: () => [{ x: 901.4, z: 900, r: 0.5 }] };
+  const a = clearHeading(tree, far, 1, 0, 2.5);
+  check(a !== 0 && Math.abs(a) < Math.PI / 2, 'Feelers: trunk ahead turns the heading, still toward the target');
+  const wall = WALLS.find((w) => w.type === 'wall' && w.b - w.a > 6);
+  const mid = (wall.a + wall.b) / 2;
+  const pos = wall.axis === 'x' ? { x: wall.c - 1, y: 0, z: mid } : { x: mid, y: 0, z: wall.c - 1 };
+  const [mx, mz] = wall.axis === 'x' ? [1, 0] : [0, 1];
+  check(clearHeading(open, pos, mx, mz, 2.5) !== 0, 'Feelers: a compound wall ahead turns the heading');
 }
 const audio = new AudioEngine();
 audio.ctx = {};

@@ -27,6 +27,7 @@ import { TouchControls } from './touch.js';
 import { showControllerInput, ControllerMenu, INPUT_NAMES, showControlGuide } from './control_menu.js';
 import { KeyBindings, KeyBindingMenu } from './keybinds.js';
 import { createActions, PAD_ACTIONS, TOUCH_ACTIONS } from './input_actions.js';
+import { devConsole, installDevConsole } from './devconsole.js';
 
 installHeightFog(); // must run before any material compiles
 
@@ -498,7 +499,7 @@ let guideMode = recentInput;
 let lastControllerSignature = '';
 const staging = () => net.connected && !net.session?.started;
 const playing = () => !paused && !staging() && game.state === 'playing';
-const canAct = () => playing() && chatForm.hidden && !game.downed;
+const canAct = () => playing() && chatForm.hidden && !devConsole.open && !game.downed;
 player.mouseLookEnabled = () => inputMode === 'mouse' && canAct();
 const bindings = new KeyBindings();
 const heldInputs = new Map();
@@ -964,6 +965,13 @@ engine.addSystem({ name: 'render', phase: 'present', order: 100, update(f) {
   gradePass.uniforms.uNight.value = 1 - world.day;
   renderer.getDrawingBufferSize(gradePass.uniforms.uRes.value);
   if (f.render) composer.render();
+} });
+
+installDevConsole({ engine, game, weapons, zombies, hud, renderer, player, onOpen() {
+  keys.clear();
+  heldInputs.clear();
+  touch.clear();
+  weapons.trigger = weapons.triggerPressed = weapons.ads = false;
 } });
 
 function handleControllerInput(dt) {

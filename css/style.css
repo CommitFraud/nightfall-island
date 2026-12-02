@@ -252,9 +252,11 @@ canvas {
 
 #fps {
   position: fixed;
-  top: 14px;
-  left: 50%;
-  transform: translateX(-50%);
+  top: 204px; /* under the minimap (16 + 180 + gap); top-centre belongs to the round timer */
+  right: 16px;
+  min-width: 180px;
+  box-sizing: border-box;
+  text-align: center;
   padding: 5px 10px;
   background: rgba(0, 0, 0, 0.42);
   border-radius: 6px;
@@ -740,4 +742,25 @@ kbd {
   .controls-card .btn, .settings-card .btn { padding: 4px 7px; }
   .controls-card .menu-heading, .settings-card .menu-heading { font-size: 17px; }
   .control-table { font-size: 12px; }
+}
+
+/* --- developer console (~) ------------------------------------------- */
+#devConsole {
+  position: fixed; z-index: 50; left: 0; right: 0; top: 0; height: 42vh;
+  display: flex; flex-direction: column;
+  background: rgba(8, 10, 9, 0.9); border-bottom: 1px solid #3c5a3a;
+  font: 13px/1.35 Consolas, monospace; color: #cfe8cc;
+}
+#devConsole[hidden], #devStats[hidden] { display: none; }
+#devConsole .log { flex: 1; overflow-y: auto; padding: 8px 12px; white-space: pre-wrap; }
+#devConsole .cmd { color: #8fd6ff; }
+#devConsole .err { color: #ff8a7a; }
+#devConsole input {
+  margin: 0; padding: 7px 12px; border: 0; border-top: 1px solid #2c3b2b; outline: none;
+  background: #050605; color: #e8ffe4; font: inherit;
+}
+#devStats {
+  position: fixed; z-index: 40; top: 236px; right: 16px; margin: 0; min-width: 180px; box-sizing: border-box;
+  padding: 6px 10px; background: rgba(0, 0, 0, 0.55); border-radius: 6px;
+  font: 11px/1.35 Consolas, monospace; color: #b8f5b0; pointer-events: none; white-space: pre;
 }
