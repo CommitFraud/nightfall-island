@@ -1,6 +1,6 @@
 {
-  "version": "1.12.1",
+  "version": "1.13.0",
   "url": "NightfallIsland.zip",
-  "sha256": "d6698d9c547f039ec498442aee4e1e557d67120b196925d6e7530d8a2d212968",
-  "notes": "Mouse and keyboard bindings follow Call of Duty: melee E, use F, grenade G, sidearm Q, chat Enter."
+  "sha256": "60520c5d594e5c8ce3478676521369fb909708f1287033da116a8b85435be1f8",
+  "notes": "Key 3 picks which grenade Throw spends (frag, molotov, gas); spiders arrive far more often; thrown grenades show their casing, fuse and a sighted landing arc."
 }

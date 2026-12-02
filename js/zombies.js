@@ -1,14 +1,42 @@
 // Zombies: procedural rotting humanoids, their animation, chase/attack AI,
-// hit volumes for weapon raycasts, and death / dismemberment.
+// hit volumes for weapon raycasts, and death / dismemberment. The critter
+// enemies (giant spiders, zombie hounds) are built and animated in vermin.js
+// and share this file's AI, damage and gore plumbing.
 import * as THREE from 'three';
 import { torsoGeo, headGeo, thighGeo, shinGeo, upperArmGeo, forearmGeo, neckGeo, handGeo, shoeGeo, jawGeo, teethGeo, garment, hemAt, holes, makeTorn } from './zombiebody.js';
 import { glowSprite } from './sprites.js';
 import { WATER_LEVEL } from './world.js';
 import { zoneAt } from './layout.js';
 import { mulberry32 } from './noise.js';
+import { VERMIN, Vermin } from './vermin.js';
 
 const LIMBS = ['armL', 'armR', 'legL', 'legR'];
 const ease = (k) => k * k * (3 - 2 * k);
+
+// Every enemy kind, in one list: the co-op snapshot indexes into it (see
+// coop.js), and a new species has to appear here to travel over the wire.
+export const ENEMY_TYPES = ['walker', 'runner', 'sprinter', 'brute', 'spider', 'hound'];
+
+// What a kill is worth beyond the flat 60. A Brute pays the most because it
+// takes the most shots; a critter pays more than a walker because you have
+// to aim under a zombie to hit one and they keep coming when wounded. Solo
+// (game.js) and co-op (coop.js) both call this, so the two paths can never
+// drift apart.
+export function killBonus(z) {
+  if (z.type === 'brute') return 150;
+  const V = VERMIN[z.type];
+  return V ? V.points : 0;
+}
+
+// A humanoid's hit volumes, in the frames of the groups that carry them (the
+// skull centre in z.head, the pelvis and upper chest in z.torso). Critters
+// carry the same fields in their VERMIN entry, so updateHitVolumes below
+// places both body plans with one code path.
+const HUMAN_HIT = {
+  head: [0, 0.115, 0.01], headR: 0.17,
+  bodyA: [0, 0.5, 0.05], bodyB: [0, 0.02, 0.02], bodyR: 0.2
+};
+
 
 const SHIRTS = [0x5a6b7d, 0x7d5a4a, 0x4f5f3e, 0x8a8a7a, 0x3d3d52, 0x6e2f2f, 0x9a8f6a, 0x2f4f4f];
 const PANTS = [0x2f3a4f, 0x3f3a30, 0x2a2a2a, 0x4a4436, 0x55503f];
@@ -51,6 +79,9 @@ export class ZombieManager {
     this.scene = scene;
     this.world = world;
     this.list = [];
+    // Critter models, gaits and hit anchors, shared by every spider and
+    // hound that ever walks out (see vermin.js).
+    this.vermin = new Vermin(tex, world);
     this.group = new THREE.Group();
     scene.add(this.group);
 
@@ -297,7 +328,13 @@ export class ZombieManager {
   spawn(x, z, { health, speed, type, damage }, rand = Math.random) {
     const lookSeed = (rand() * 2147483647) | 0;
     rand = mulberry32(lookSeed);
-    const parts = this.build(rand);
+    // A critter is built by vermin.js and names its own joints, so the AI,
+    // gore and hit code works off z.channels / z.upper / z.lower for both
+    // body plans: an arm or a spider's third left leg is the same kind of
+    // thing to this file.
+    const V = VERMIN[type];
+    const critter = !!V;
+    const parts = critter ? this.vermin.build(type, rand) : this.build(rand);
     if (type === 'brute') {
       // Hulking variant: bigger, darker, burning red eyes.
       parts.scale = 1.4 + rand() * 0.1;
@@ -305,12 +342,31 @@ export class ZombieManager {
       parts.eyes.children.forEach((e) => { e.material = this.bruteEyeMat; e.scale.setScalar(1.3); });
       parts.glow.children.forEach((e) => { e.material = this.bruteEyeGlowMat; e.scale.setScalar(0.05); });
     }
+    const channels = critter ? V.legs : LIMBS;
+    const upper = critter ? parts.upper
+      : { armL: parts.armL, armR: parts.armR, legL: parts.legL, legR: parts.legR };
+    const lower = critter ? parts.lower
+      : { armL: parts.elbowL, armR: parts.elbowR, legL: parts.kneeL, legR: parts.kneeR };
+    const limbLen = critter ? parts.limbLen : { armL: 0.26, armR: 0.26, legL: 0.42, legR: 0.42 };
+    const limbR = critter ? parts.limbR : { armL: 0.075, armR: 0.075, legL: 0.1, legR: 0.1 };
+    const stumpK = critter ? parts.stumpK : { armL: 1, armR: 1, legL: 1.35, legR: 1.35 };
+    const map = (make) => Object.fromEntries(channels.map((c) => [c, make(c)]));
     const ground = this.world.getHeight(x, z);
-    parts.root.position.set(x, ground - 1.9, z);
+    // The body starts buried and rises: 1.9 m for a person, less for an
+    // animal whose back is already low to the ground (see VERMIN[kind].rise).
+    parts.root.position.set(x, ground - (critter ? V.rise : 1.9), z);
     this.group.add(parts.root);
-    const V = () => new THREE.Vector3();
+    const V3 = () => new THREE.Vector3();
     const zb = {
       ...parts,
+      critter,
+      hit: critter ? V : HUMAN_HIT,
+      // the lens material a wound must never stick to (see addWound)
+      eyeMat: critter ? this.vermin.eyeMat : this.eyeMat,
+      channels,
+      // which channels are legs: losing one makes a person a crawler and
+      // leaves a critter limping on the rest
+      legChannels: critter ? channels : LIMBS.slice(2),
       lookSeed,
       pos: new THREE.Vector3(x, ground, z),
       yaw: rand() * Math.PI * 2,
@@ -328,6 +384,8 @@ export class ZombieManager {
       attackT: 0,
       attacked: false,
       resume: null,
+      // the wind-up the strike animation reads (see Vermin.strike)
+      hitAt: critter ? V.hitAt : 0,
       // stuck detection / detours
       checkT: 1,
       lastDist: Infinity,
@@ -339,25 +397,40 @@ export class ZombieManager {
       tearT: 0,
       tearAnim: 0,
       climbT: 0,
+      // a hound comes in a pack: the second one runs in on your far side
+      flank: critter && type === 'hound' ? (rand() < 0.5 ? -1 : 1) : 0,
       // gore + hit reactions
-      lost: { armL: false, armR: false, legL: false, legR: false },
-      limbDmg: { armL: 0, armR: 0, legL: 0, legR: 0 },
+      lost: map(() => false),
+      limbDmg: map(() => 0),
       wounds: 0,
       bleed: [],
       crawler: false,
+      cripple: false,
       faceVisible: true,  // mouth/teeth LOD state (see update)
       stareVisible: true, // iris + eye-glow LOD state
       crawlK: 0,
       twist: 0,
       headSnap: 0,
-      kick: { armL: 0, armR: 0, legL: 0, legR: 0 },
+      kick: map(() => 0),
       // hit volumes (world space)
-      headC: V(),
-      bodyA: V(),
-      bodyB: V(),
-      limbA: { armL: V(), armR: V(), legL: V(), legR: V() },
-      limbB: { armL: V(), armR: V(), legL: V(), legR: V() },
-      lastHitBy: null
+      headC: V3(),
+      bodyA: V3(),
+      bodyB: V3(),
+      upper,
+      lower,
+      limbLen,
+      limbR,
+      stumpK,
+      limbA: map(() => V3()),
+      limbB: map(() => V3()),
+      lastHitBy: null,
+      // how tall the body is (loft and wall clearance checks) and where its
+      // middle sits, which is what blasts and grenade clouds aim at
+      stature: critter ? V.stature : 1.7,
+      rise: critter ? V.rise : 1.9,
+      riseDur: critter ? 0.9 : 1.4,
+      coreY: critter ? V.coreY : 1,
+      pushR: critter ? V.pushR : 0.74
     };
     this.list.push(zb);
     return zb;
@@ -389,18 +462,23 @@ export class ZombieManager {
       const along = cx * d.x + cy * d.y + cz * d.z;
       if (along < -2 || along > maxDist + 2) continue;
       const perp2 = cx * cx + cy * cy + cz * cz - along * along;
-      if (perp2 > 3.2 * z.scale * z.scale) continue;
+      // A critter's sphere is smaller but has to still cover legs that reach
+      // out on all sides, so it is keyed off the body plan rather than a
+      // single radius constant.
+      if (perp2 > (z.critter ? 2.4 : 3.2) * z.scale * z.scale) continue;
 
       const s = z.scale;
       const ok = (t) => (t > 0 && t < maxDist ? t : -1);
-      const th = z.head.visible ? ok(sphereHit(o, d, z.headC, 0.17 * s)) : -1;
-      const tb = ok(capsuleHit(o, d, z.bodyA, z.bodyB, 0.2 * s));
+      // Radii come from the kind's own anchors (see HUMAN_HIT and VERMIN),
+      // so a shot at a spider's abdomen is judged by an abdomen-sized capsule.
+      const th = z.head.visible ? ok(sphereHit(o, d, z.headC, z.hit.headR * s)) : -1;
+      const tb = ok(capsuleHit(o, d, z.bodyA, z.bodyB, z.hit.bodyR * s));
       let hit = null;
       // The head wins near-ties: the torso capsule overlaps the neck a little.
       if (th > 0 && (tb < 0 || th <= tb + 0.12)) hit = { zombie: z, part: 'head', dist: th };
       else if (tb > 0) hit = { zombie: z, part: 'body', dist: tb };
-      for (const p of LIMBS) {
-        const r = (p[0] === 'a' ? 0.075 : 0.1) * s;
+      for (const p of z.channels) {
+        const r = z.limbR[p] * s;
         const t = ok(capsuleHit(o, d, z.limbA[p], z.limbB[p], r));
         if (t > 0 && (!hit || t < hit.dist - (hit.part === 'head' ? 0.12 : 0))) hit = { zombie: z, part: p, dist: t };
       }
@@ -416,7 +494,9 @@ export class ZombieManager {
     // Stagger scales with how big the hit was relative to its health pool:
     // a shotgun blast or headshot visibly rocks them, chip damage barely does.
     const frac = Math.min(1, amount / z.maxHealth);
-    const resist = z.type === 'brute' ? 0.4 : 1;
+    // A brute absorbs a hit; a light critter takes the same hit as a knock
+    // sideways or a flip, which is what makes them hard to hit cleanly.
+    const resist = z.type === 'brute' ? 0.4 : z.critter ? z.hit.stagger : 1;
     z.flinch = Math.min(1, z.flinch + (0.12 + frac * 1.6 + (part === 'head' ? 0.3 : 0)) * resist);
     if (dir && !z.crawler && z.state !== 'climb') {
       const push = (0.06 + frac * 0.5) * resist;
@@ -462,18 +542,22 @@ export class ZombieManager {
     if (part === 'head') g = z.head;
     else if (part === 'body') g = z.torso;
     else {
-      const S = part.slice(-1);
-      const upper = part[0] === 'a' ? z['arm' + S] : z['leg' + S];
-      const lower = part[0] === 'a' ? z['elbow' + S] : z['knee' + S];
-      const du = upper.getWorldPosition(this._a).distanceToSquared(point);
-      const dl = lower.getWorldPosition(this._b).distanceToSquared(point);
-      g = dl < du && lower.visible ? lower : upper;
+      // Channels are named per body plan (armL for a person, l3 for a spider's
+      // fourth right leg), so the joint groups come out of the maps the
+      // spawn record built rather than from a name pattern.
+      const upper = z.upper[part], lower = z.lower[part];
+      if (!upper || !lower) { g = z.torso; }
+      else {
+        const du = upper.getWorldPosition(this._a).distanceToSquared(point);
+        const dl = lower.getWorldPosition(this._b).distanceToSquared(point);
+        g = dl < du && lower.visible ? lower : upper;
+      }
     }
     if (!g.visible) return;
     const rc = this.raycaster;
     rc.set(this._v.copy(point).addScaledVector(dir, -0.45), dir);
     rc.far = 1.0;
-    const hits = rc.intersectObject(g, true).filter((h) => !h.object.userData.wound && h.object.visible && h.object.material !== this.eyeMat);
+    const hits = rc.intersectObject(g, true).filter((h) => !h.object.userData.wound && h.object.visible && h.object.material !== z.eyeMat);
     if (!hits.length || !hits[0].face) return;
     const h = hits[0];
     const n = h.face.normal.clone().transformDirection(h.object.matrixWorld);
@@ -496,16 +580,14 @@ export class ZombieManager {
     z.wounds++;
   }
 
-  // Tear a limb off at the elbow / knee: hide it, leave a bloody stump,
-  // and throw a copy of it across the ground. Losing a leg = crawler.
+  // Tear a limb off at the elbow / knee (a critter's coxa or carpal joint):
+  // hide it, leave a bloody stump, and throw a copy of it across the ground.
+  // Losing a leg makes a person a crawler; a critter just limps.
   sever(z, part, dir) {
     if (!z.lost || z.lost[part] !== false) return;
     z.lost[part] = true;
     this.onSever?.(z, part);
-    const S = part.slice(-1);
-    const isArm = part[0] === 'a';
-    const joint = isArm ? z['elbow' + S] : z['knee' + S];
-    const parent = isArm ? z['arm' + S] : z['leg' + S];
+    const joint = z.lower[part], parent = z.upper[part];
     joint.updateWorldMatrix(true, true);
     const gib = joint.clone(true);
     joint.matrixWorld.decompose(gib.position, gib.quaternion, gib.scale);
@@ -515,20 +597,27 @@ export class ZombieManager {
     this.gibs.push({ obj: gib, v, w: new THREE.Vector3((Math.random() - 0.5) * 12, (Math.random() - 0.5) * 8, (Math.random() - 0.5) * 12), t: 0, rest: false });
     if (this.gibs.length > 24) this.gibGroup.remove(this.gibs.shift().obj);
     joint.visible = false;
-    const stump = new THREE.Mesh(this.geo.limbStump, this.stumpMat);
+    const stump = new THREE.Mesh(this.geo.limbStump, z.critter ? this.vermin.mats.shell : this.stumpMat);
     stump.position.copy(joint.position);
-    stump.scale.setScalar(isArm ? 1 : 1.35);
+    stump.scale.setScalar(z.stumpK[part]);
     parent.add(stump);
     const wp = joint.getWorldPosition(new THREE.Vector3());
     this.effects?.blood(wp, dir || new THREE.Vector3(0, 1, 0), true);
     z.bleed.push({ obj: parent, local: joint.position.clone(), t: 2.5 });
     this.audio?.gore?.();
-    if (!isArm && z.state !== 'dead') {
-      z.crawler = true;
-      z.crawlK = 0;
-      z.speed = Math.min(z.speed, z.type === 'sprinter' ? 1.4 : 0.95);
-      z.limp = 0;
-      if (z.state === 'attack') z.state = z.resume || 'chase';
+    if (z.legChannels.includes(part) && z.state !== 'dead') {
+      if (z.critter) {
+        // Three legs are enough for a hound and seven for a spider, so a
+        // wounded critter keeps coming, just slower (VERMIN[kind].speedCut).
+        z.cripple = true;
+        z.speed = Math.min(z.speed, z.hit.speedCut);
+      } else {
+        z.crawler = true;
+        z.crawlK = 0;
+        z.speed = Math.min(z.speed, z.type === 'sprinter' ? 1.4 : 0.95);
+        z.limp = 0;
+        if (z.state === 'attack') z.state = z.resume || 'chase';
+      }
     }
   }
 
@@ -568,6 +657,12 @@ export class ZombieManager {
     z.state = 'dead';
     z.t = 0;
     if (z.window?.busy === z) z.window.busy = null;
+    // A critter has no spine to topple over: Vermin owns its collapse pose
+    // (see updateCritterDeath below for the timing and the sinking).
+    if (z.critter) {
+      this.vermin.startDeath(z, dir, frac);
+      return;
+    }
     let fx = dir ? dir.x : Math.random() - 0.5;
     let fz = dir ? dir.z : Math.random() - 0.5;
     const fl = Math.hypot(fx, fz) || 1;
@@ -669,6 +764,33 @@ export class ZombieManager {
     }
   }
 
+  // A critter's death: same clock as a person's (it sinks after four seconds
+  // and is retired at 6.5), same gore and LOD bookkeeping, but the pose is
+  // the collapse Vermin drives.
+  updateCritterDeath(z, dt, i) {
+    this.vermin.collapse(z, dt);
+    z.pos.y = this.world.getHeight(z.pos.x, z.pos.z);
+    this.bleed(z, dt);
+    if (z.stareVisible !== false) {
+      z.stareVisible = false;
+      z.eyes.visible = false;
+      z.glow.visible = false;
+    }
+    if (z.faceVisible !== false) {
+      z.faceVisible = false;
+      for (const o of z.faceParts) o.visible = false;
+    }
+    let y = z.pos.y;
+    if (z.t > 4) y -= (z.t - 4) * 0.45; // sink into the ground
+    z.root.position.set(z.pos.x, y, z.pos.z);
+    z.root.rotation.y = z.yaw;
+    this.updateHitVolumes(z);
+    if (z.t > 6.5) {
+      this.group.remove(z.root);
+      this.list.splice(i, 1);
+    }
+  }
+
   bleed(z, dt) {
     for (const b of z.bleed) {
       if (b.t <= 0) continue;
@@ -735,32 +857,41 @@ export class ZombieManager {
       }
 
       if (z.state === 'dead') {
-        this.updateDeath(z, dt, i);
+        if (z.critter) this.updateCritterDeath(z, dt, i);
+        else this.updateDeath(z, dt, i);
         continue;
       }
       this.bleed(z, dt);
 
       if (z.state === 'rising') {
-        const k = Math.min(1, z.t / 1.4);
+        // A critter is already low, so it clears the hole it came out of
+        // faster than a person rises out of the ground (see riseDur).
+        const k = Math.min(1, z.t / z.riseDur);
         z.pos.y = ground;
-        z.root.position.set(z.pos.x, ground - 1.9 * (1 - k) * (1 - k), z.pos.z);
+        z.root.position.set(z.pos.x, ground - z.rise * (1 - k) * (1 - k), z.pos.z);
         const tx = z.window ? z.window.out.x - z.pos.x : dx;
         const tz = z.window ? z.window.out.z - z.pos.z : dz;
         z.yaw = Math.atan2(tx, tz);
         z.root.rotation.y = z.yaw;
-        z.armL.rotation.x = -2.8 + k * 1.3;
-        z.armR.rotation.x = -2.6 + k * 1.2;
-        z.torso.rotation.x = 0.5 * (1 - k);
+        if (z.critter) {
+          this.vermin.rise(z, k);
+        } else {
+          z.armL.rotation.x = -2.8 + k * 1.3;
+          z.armR.rotation.x = -2.6 + k * 1.2;
+          z.torso.rotation.x = 0.5 * (1 - k);
+        }
         if (Math.random() < dt * 14) effects.dirt(new THREE.Vector3(z.pos.x + (Math.random() - 0.5) * 0.6, ground + 0.05, z.pos.z + (Math.random() - 0.5) * 0.6), new THREE.Vector3(0, 1, 0));
         if (k >= 1) z.state = z.window ? 'approach' : 'chase';
         this.updateHitVolumes(z);
         continue;
       }
 
-      // --- climbing in through a window
+      // --- getting in: a hound scrambles through a cleared window, a spider
+      // takes the wall above the boards (see VERMIN[kind].over)
       if (z.state === 'climb') {
         const W = z.window;
-        const dur = z.crawler ? 1.4 : z.type === 'sprinter' || z.type === 'runner' ? 0.75 : 1.05;
+        const dur = z.critter ? z.hit.climbDur
+          : z.crawler ? 1.4 : z.type === 'sprinter' || z.type === 'runner' ? 0.75 : 1.05;
         z.climbT += dt;
         const k = Math.min(1, z.climbT / dur);
         const e = ease(k);
@@ -768,15 +899,19 @@ export class ZombieManager {
         const gy = world.getHeight(z.pos.x, z.pos.z);
         z.pos.y = gy;
         z.yaw = Math.atan2(-W.nx, -W.nz);
-        z.root.position.set(z.pos.x, gy + Math.sin(k * Math.PI) * (z.crawler ? 0.35 : 0.6), z.pos.z);
+        z.root.position.set(z.pos.x, gy + Math.sin(k * Math.PI) * (z.critter ? z.hit.climbHop : z.crawler ? 0.35 : 0.6), z.pos.z);
         z.root.rotation.y = z.yaw;
-        this.animate(z, dt, 1);
-        if (!z.crawler) {
-          // haul itself over the sill: lean in, arms forward, knees up
-          z.torso.rotation.x += Math.sin(k * Math.PI) * 0.7;
-          z.armL.rotation.x = z.armR.rotation.x = -1.4 - Math.sin(k * Math.PI) * 0.6;
-          z.kneeL.rotation.x = z.kneeR.rotation.x = 0.4 + Math.sin(k * Math.PI) * 1.2;
-          z.legL.rotation.x = z.legR.rotation.x = -Math.sin(k * Math.PI) * 0.9;
+        if (z.critter) {
+          this.vermin.crest(z, k);
+        } else {
+          this.animate(z, dt, 1);
+          if (!z.crawler) {
+            // haul itself over the sill: lean in, arms forward, knees up
+            z.torso.rotation.x += Math.sin(k * Math.PI) * 0.7;
+            z.armL.rotation.x = z.armR.rotation.x = -1.4 - Math.sin(k * Math.PI) * 0.6;
+            z.kneeL.rotation.x = z.kneeR.rotation.x = 0.4 + Math.sin(k * Math.PI) * 1.2;
+            z.legL.rotation.x = z.legR.rotation.x = -Math.sin(k * Math.PI) * 0.9;
+          }
         }
         if (k >= 1) {
           W.busy = null;
@@ -819,7 +954,10 @@ export class ZombieManager {
         tx = W.out.x; tz = W.out.z;
         direct = false;
         if (Math.hypot(W.out.x - z.pos.x, W.out.z - z.pos.z) < 0.6) {
-          if (base.boardsLeft(W) > 0) { z.state = 'breach'; z.tearT = 0; }
+          // A spider never touches the boards: it climbs the outside face of
+          // the wall and pours over the crest, so a boarded-up window is no
+          // defence against it (see VERMIN[kind].over).
+          if (base.boardsLeft(W) > 0 && !z.hit.over) { z.state = 'breach'; z.tearT = 0; }
           else this.startClimb(z, W);
         }
       } else if (z.state === 'breach' && W) {
@@ -830,8 +968,10 @@ export class ZombieManager {
           this.startClimb(z, W);
         } else {
           z.tearT += dt;
-          // seconds per board: a walker needs ~13 s to clear a full window
-          const tearEvery = (z.type === 'brute' ? 1.8 : z.type === 'walker' ? 2.6 : 2.1) * (z.crawler ? 1.4 : 1);
+          // seconds per board: a walker needs ~13 s to clear a full window,
+          // a hound rips them off with its jaws in about half that time
+          const tearEvery = z.critter ? z.hit.tearEvery
+            : (z.type === 'brute' ? 1.8 : z.type === 'walker' ? 2.6 : 2.1) * (z.crawler ? 1.4 : 1);
           if (z.tearT >= tearEvery) {
             z.tearT = 0;
             base.tearBoard(W);
@@ -839,13 +979,14 @@ export class ZombieManager {
           }
         }
         // swipe at a player standing right at the window
-        const reach = z.type === 'brute' ? 1.9 : 1.5;
+        const reach = z.critter ? z.hit.reach : z.type === 'brute' ? 1.9 : 1.5;
         if (sameFloor && dist < reach && player.alive && z.state === 'breach') {
           z.state = 'attack';
           z.resume = 'breach';
           z.attackT = 0;
           z.attacked = false;
-          audio.zombieSwipe?.();
+          if (z.critter) audio.critterWindup?.(z.type);
+          else audio.zombieSwipe?.();
         }
       } else if (zz >= 0 && pz >= 0 && zz !== pz && base) {
         // different compound: head for the gate that leads toward the player
@@ -862,6 +1003,16 @@ export class ZombieManager {
         tx = stairs.x;
         tz = stairs.z;
         direct = false;
+      }
+
+      // A hound pack does not pile up on one side of you: while it is still
+      // far away the second one runs in on your far side (z.flank, set at
+      // spawn), so two jaws close from opposite directions and backing off
+      // takes only one of them. Inside three metres they come straight in.
+      if (z.flank && direct && z.state === 'chase' && dist > 3.2) {
+        const il = 1 / (dist || 1);
+        tx = player.pos.x - dz * il * 1.3 * z.flank;
+        tz = player.pos.z + dx * il * 1.3 * z.flank;
       }
 
       let mx = 0, mz = 0;
@@ -889,7 +1040,7 @@ export class ZombieManager {
 
       // Look-ahead avoidance: steer around trunks/rocks before touching them.
       for (const c of world.nearColliders(z.pos.x, z.pos.z)) {
-        if (c.y !== undefined && (z.pos.y >= c.y + c.top - 0.01 || z.pos.y + 1.7 <= c.y)) continue;
+        if (c.y !== undefined && (z.pos.y >= c.y + c.top - 0.01 || z.pos.y + z.stature <= c.y)) continue;
         const cx = c.x - z.pos.x;
         const cz = c.z - z.pos.z;
         const ahead = cx * mx + cz * mz;
@@ -924,11 +1075,11 @@ export class ZombieManager {
       mx /= ml; mz /= ml;
 
       if (z.state === 'chase' || z.state === 'approach') {
-        if (!direct || dist > (z.crawler ? 0.9 : 1.05)) {
+        if (!direct || dist > (z.crawler ? 0.9 : z.critter ? 0.8 : 1.05)) {
           z.pos.x += mx * speed * dt;
           z.pos.z += mz * speed * dt;
         }
-        const reach = z.crawler ? 1.5 : z.type === 'brute' ? 1.9 : 1.4;
+        const reach = z.critter ? z.hit.reach : z.crawler ? 1.5 : z.type === 'brute' ? 1.9 : 1.4;
         // attack only in the same compound (never through a wall)
         if (z.state === 'chase' && sameFloor && dist < reach && player.alive && zz === pz) {
           z.state = 'attack';
@@ -938,14 +1089,20 @@ export class ZombieManager {
           z.grabbing = z.type === 'brute' && !z.crawler && !z.lost.armL && !z.lost.armR && !z.grabCooldown;
           z.grabVictim = z.grabbing ? player : null;
           z.latched = false;
-          audio.zombieSwipe?.(); // wind-up: audible warning before the hit lands
+          // wind-up: an audible warning before the hit lands, voiced by the
+          // kind that is swinging (a hound's snap, a spider's click rattle)
+          if (z.critter) audio.critterWindup?.(z.type);
+          else audio.zombieSwipe?.();
         }
       } else if (z.state === 'attack') {
         // Telegraphed swing: arms rear back, short lunge, then the hit lands —
         // only if you're still in reach and in front of it (back off to dodge).
+        // A critter telegraphs the same way with its whole body: a hound
+        // cracks its jaw and drives the lunge in, a spider rears and stabs.
         z.attackT += dt;
         const brute = z.type === 'brute';
-        const hitAt = z.grabbing ? 1.05 : brute ? 0.7 : 0.5;
+        const hitAt = z.critter ? z.hit.hitAt : z.grabbing ? 1.05 : brute ? 0.7 : 0.5;
+        z.hitAt = hitAt; // the strike animation reads this (see Vermin.strike)
         if (z.grabbing && z.attackT > 0.35 && !z.latched) {
           z.latched = true;
           z.grabCooldown = 8;
@@ -956,14 +1113,15 @@ export class ZombieManager {
           }
         }
         if (!z.resume && z.attackT > hitAt * 0.5 && z.attackT < hitAt && dist > 0.85 && !z.crawler) {
-          z.pos.x += mx * 1.8 * dt;
-          z.pos.z += mz * 1.8 * dt;
+          const lunge = z.critter ? z.hit.lunge : 1.8;
+          z.pos.x += mx * lunge * dt;
+          z.pos.z += mz * lunge * dt;
         }
         if (!z.attacked && z.attackT > hitAt) {
           z.attacked = true;
           const fx = Math.sin(z.yaw), fz = Math.cos(z.yaw);
           const facing = dist > 0.01 ? (dx * fx + dz * fz) / dist : 1;
-          const range = z.crawler ? 1.7 : brute ? 2.2 : 1.75;
+          const range = z.critter ? z.hit.range : z.crawler ? 1.7 : brute ? 2.2 : 1.75;
           if (sameFloor && dist < range && facing > 0.4 && player.alive && (!z.grabbing || player === z.grabVictim)) {
             const amount = z.damage * (z.crawler ? 0.6 : 1);
             if (ctx.hurt) ctx.hurt(player, amount, z.pos);
@@ -980,7 +1138,10 @@ export class ZombieManager {
       // trunks, boulders, stations, and the compound walls
       if (z.state !== 'breach') {
         for (const c of world.nearColliders(z.pos.x, z.pos.z)) {
-          if (c.y !== undefined && (z.pos.y >= c.y + c.top - 0.01 || z.pos.y + 1.7 <= c.y)) continue;
+          // A critter is short, so it passes under lofts and railings that
+          // a person would be stopped by: the clearance test uses its own
+          // height (see VERMIN[kind].stature).
+          if (c.y !== undefined && (z.pos.y >= c.y + c.top - 0.01 || z.pos.y + z.stature <= c.y)) continue;
           const ox = z.pos.x - c.x;
           const oz = z.pos.z - c.z;
           const min = c.r + 0.3;
@@ -1010,7 +1171,8 @@ export class ZombieManager {
       z.root.position.copy(z.pos);
       z.root.rotation.y = z.yaw;
 
-      this.animate(z, dt, speed);
+      if (z.critter) this.vermin.gait(z, dt, speed);
+      else this.animate(z, dt, speed);
       this.updateHitVolumes(z);
 
       this.sounds(z, dt, local, camera, audio);
@@ -1037,7 +1199,11 @@ export class ZombieManager {
     }
     z.groanT -= dt;
     if (z.groanT <= 0) {
-      z.groanT = 3 + Math.random() * 6;
+      // A critter keeps its voice on you more often than a shuffling zombie
+      // does: a hound pants as it runs and a spider rasps constantly, which
+      // is what tells you one of them is under your feet.
+      z.groanT = z.critter ? (z.type === 'spider' ? 1.4 + Math.random() * 2.2 : 2 + Math.random() * 3)
+        : 3 + Math.random() * 6;
       if (near < 40) audio.zombieGroan?.(near, side, z.type);
     }
   }
@@ -1051,7 +1217,11 @@ export class ZombieManager {
     for (let i = this.list.length - 1; i >= 0; i--) {
       const z = this.list[i];
       z.t += dt;
-      if (z.state === 'dead') { this.updateDeath(z, dt, i); continue; }
+      if (z.state === 'dead') {
+        if (z.critter) this.updateCritterDeath(z, dt, i);
+        else this.updateDeath(z, dt, i);
+        continue;
+      }
       this.bleed(z, dt);
       const n = z.net;
       if (!n) continue;
@@ -1061,9 +1231,11 @@ export class ZombieManager {
       z.root.rotation.y = z.yaw;
       if (z.state === 'attack') z.attackT += dt;
       if (z.state === 'rising') {
-        z.armL.rotation.x = z.armR.rotation.x = -2.2;
+        if (z.critter) this.vermin.rise(z, Math.min(1, z.t / z.riseDur));
+        else z.armL.rotation.x = z.armR.rotation.x = -2.2;
         if (Math.random() < dt * 10) effects.dirt(z.pos.clone().setY(z.pos.y + 0.05), new THREE.Vector3(0, 1, 0));
-      } else this.animate(z, dt, z.state === 'breach' ? 0 : z.speed);
+      } else if (z.critter) this.vermin.gait(z, dt, z.state === 'breach' ? 0 : z.speed);
+      else this.animate(z, dt, z.state === 'breach' ? 0 : z.speed);
       this.updateHitVolumes(z);
       this.sounds(z, dt, player, camera, audio);
     }
@@ -1217,19 +1389,20 @@ export class ZombieManager {
 
   updateHitVolumes(z) {
     z.root.updateMatrixWorld(true);
+    const H = z.hit;
     // head sphere sits at the skull centre, whatever way the head is facing
-    z.head.localToWorld(z.headC.set(0, 0.115, 0.01));
-    // torso capsule: pelvis -> upper chest
-    z.torso.localToWorld(z.bodyB.set(0, 0.02, 0.02));
-    z.torso.localToWorld(z.bodyA.set(0, 0.5, 0.05));
-    // limbs: shoulder -> hand, hip -> ankle (shortened when cut off)
-    for (const S of ['L', 'R']) {
-      z['arm' + S].getWorldPosition(z.limbA['arm' + S]);
-      if (z.lost['arm' + S]) z['elbow' + S].getWorldPosition(z.limbB['arm' + S]);
-      else z['elbow' + S].localToWorld(z.limbB['arm' + S].set(0, -0.26, 0));
-      z['leg' + S].getWorldPosition(z.limbA['leg' + S]);
-      if (z.lost['leg' + S]) z['knee' + S].getWorldPosition(z.limbB['leg' + S]);
-      else z['knee' + S].localToWorld(z.limbB['leg' + S].set(0, -0.42, 0));
+    // (for a critter: a spider's plate, a hound's muzzle — see VERMIN)
+    z.head.localToWorld(z.headC.set(H.head[0], H.head[1], H.head[2]));
+    // torso capsule: pelvis -> upper chest, or along a carapace spine
+    z.torso.localToWorld(z.bodyB.set(H.bodyB[0], H.bodyB[1], H.bodyB[2]));
+    z.torso.localToWorld(z.bodyA.set(H.bodyA[0], H.bodyA[1], H.bodyA[2]));
+    // limbs: shoulder -> hand, hip -> ankle, coxa -> claw (shortened when cut
+    // off). The channel maps come from spawn(), so the same code walks a
+    // person's four limbs and a spider's eight legs.
+    for (const c of z.channels) {
+      z.upper[c].getWorldPosition(z.limbA[c]);
+      if (z.lost[c]) z.lower[c].getWorldPosition(z.limbB[c]);
+      else z.lower[c].localToWorld(z.limbB[c].set(0, -z.limbLen[c], 0));
     }
   }
 }

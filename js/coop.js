@@ -5,11 +5,13 @@
 import * as THREE from 'three';
 import { isMelee, GRENADES } from './weapons.js';
 import { mulberry32 } from './noise.js';
+// One list of enemy kinds for both sides of the wire (see zombies.js), so a
+// new species cannot be spawnable solo and unserializable in a hosted game.
+import { ENEMY_TYPES, killBonus } from './zombies.js';
 
 const SNAPSHOT_EVERY = 1 / 12;
 const BLEED_OUT = 35;   // seconds before a downed player is out for the round
 const REVIVE_TIME = 3;  // seconds holding E
-const TYPES = ['walker', 'runner', 'sprinter', 'brute'];
 const STATES = ['rising', 'approach', 'breach', 'climb', 'chase', 'attack', 'dead'];
 const LIMBS = ['armL', 'armR', 'legL', 'legR'];
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -118,9 +120,11 @@ export class Coop {
     const zombies = g.zombies.list.map((z) => {
       if (!z.nid) z.nid = this.nextZombie++;
       const p = z.root.position;
+      // The limb bits follow the body plan: four humanoid limbs, or a
+      // critter's own channels in order (see z.channels in zombies.js).
       let lost = 0;
-      LIMBS.forEach((l, i) => { if (z.lost[l]) lost |= 1 << i; });
-      return [z.nid, z.lookSeed, TYPES.indexOf(z.type), r2(p.x), r2(p.y), r2(p.z), r2(z.yaw), STATES.indexOf(z.state),
+      (z.critter ? z.channels : LIMBS).forEach((l, i) => { if (z.lost[l]) lost |= 1 << i; });
+      return [z.nid, z.lookSeed, ENEMY_TYPES.indexOf(z.type), r2(p.x), r2(p.y), r2(p.z), r2(z.yaw), STATES.indexOf(z.state),
         r2(z.attackT || 0), lost, z.deathHead ? 1 : 0, r2(z.speed), !!z.grabbing];
     });
     return {
@@ -165,7 +169,7 @@ export class Coop {
       known.delete(nid);
       if (!q) {
         if (STATES[state] === 'dead') continue;
-        q = Z.spawn(x, z, { health: 1e9, speed, type: TYPES[type] || 'walker', damage: 0 }, mulberry32(seed));
+        q = Z.spawn(x, z, { health: 1e9, speed, type: ENEMY_TYPES[type] || 'walker', damage: 0 }, mulberry32(seed));
         q.nid = nid;
         q.pos.set(x, y, z);
         q.net = { pos: new THREE.Vector3(x, y, z), yaw };
@@ -176,7 +180,7 @@ export class Coop {
       q.speed = speed;
       q.attackT = attackT;
       q.grabbing = grabbing;
-      LIMBS.forEach((l, i) => { if (lost & (1 << i) && !q.lost[l]) Z.sever(q, l, null); });
+      (q.critter ? q.channels : LIMBS).forEach((l, i) => { if (lost & (1 << i) && !q.lost[l]) Z.sever(q, l, null); });
       if (STATES[state] === 'dead') {
         if (q.state !== 'dead') {
           q.deathHead = !!head;
@@ -294,14 +298,17 @@ export class Coop {
     if (!z || z.state === 'dead') return;
     const point = new THREE.Vector3(...msg.point);
     const dir = new THREE.Vector3(...msg.dir).normalize();
-    const part = ['head', 'body', ...LIMBS].includes(msg.part) ? msg.part : 'body';
+    // A guest's part name is trusted only if that body has it: a hound's
+    // legs are named like a spider's, not like a person's arms and legs.
+    const part = msg.part === 'head' || msg.part === 'body' || z.channels.includes(msg.part) ? msg.part : 'body';
     const killed = g.zombies.damage(z, g.timers.insta > 0 ? 1e7 : msg.d, part, dir, point);
     g.effects.blood(point, dir, killed && part === 'head');
     let points = 10;
     if (killed) {
       // Closing on a zombie with a sidearm or spending a grenade is the hard
-      // way to take a kill, in co-op exactly as in solo.
-      points = (isMelee(msg.w) || !!GRENADES[msg.w] ? 130 : part === 'head' ? 100 : 60) + (z.type === 'brute' ? 150 : 0);
+      // way to take a kill, in co-op exactly as in solo. Brutes and critters
+      // pay their own bonus (see killBonus in zombies.js).
+      points = (isMelee(msg.w) || !!GRENADES[msg.w] ? 130 : part === 'head' ? 100 : 60) + killBonus(z);
       g.maybeDrop(z.pos);
     }
     this.net.send({ t: 'award', to: msg.from, points, kill: killed, head: killed && part === 'head', w: msg.w });

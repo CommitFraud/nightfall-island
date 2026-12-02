@@ -103,7 +103,7 @@
       <div id="weaponName">P-11 Sidearm</div>
       <div id="ammo"><span id="mag">8</span><span class="sep">/</span><span id="reserve">80</span></div>
       <div id="reloadHint"></div>
-      <div id="kitLine">Pouch: 2 frag, 2 molotov, 1 gas</div>
+      <div id="kitLine">Pouch: [2 frag], 2 molotov, 1 gas</div>
       <div id="healthBar"><span></span></div>
     </div>
 
@@ -126,6 +126,10 @@
     <div class="touch-left">
       <button type="button" data-touch="sprint" aria-pressed="false">Sprint</button>
       <button type="button" data-touch="crouch" aria-pressed="false">Crouch</button>
+      <!-- The pouch selector sits with the other standing choices: the right
+           hand cluster is a 3x3 grid whose clearance the ammo readout is
+           measured against, and a tenth button there would crowd it. -->
+      <button type="button" data-touch="throwslot">Pouch</button>
     </div>
     <div class="touch-actions">
       <button type="button" data-touch="use">Use</button>
