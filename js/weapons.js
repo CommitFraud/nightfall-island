@@ -854,7 +854,7 @@ export class WeaponSystem {
     this.worldMuzzleLight.intensity = d.projectile ? 3 : 4;
     const feet = this.player.pos;
     const covered = this.world.buildings.ceilingAt(feet.x, feet.z, this.camera.position.y) < feet.y + 5;
-    this.audio.gun?.(d.sound, { covered });
+    this.audio.gun?.(d.sound, { covered, forged: !!w.up });
 
     // Moving parts + brass: slide/bolt cycle, shotgun pumps after the shot.
     this.cycleT = 0;

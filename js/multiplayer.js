@@ -301,7 +301,7 @@ export class Multiplayer {
     const dx = o.pos.x - this.player.pos.x, dz = o.pos.z - this.player.pos.z;
     const pan = THREE.MathUtils.clamp((dx * Math.cos(this.player.yaw) - dz * Math.sin(this.player.yaw)) / Math.max(d, 1), -1, 1);
     const covered = this.world.buildings.ceilingAt(o.pos.x, o.pos.z, o.pos.y + 1.5) < o.pos.y + 5;
-    this.audio.gun?.(WEAPONS[o.weapon.replace(/\+$/, '')]?.sound, { distance: d, pan, covered });
+    this.audio.gun?.(WEAPONS[o.weapon.replace(/\+$/, '')]?.sound, { distance: d, pan, covered, forged: o.weapon.endsWith('+') });
   }
 
   // --- local events -----------------------------------------------------------

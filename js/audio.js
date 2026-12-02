@@ -2,23 +2,75 @@
 // with the Web Audio API: wind, birds (day) / crickets (night), footsteps
 // that vary by surface, jump/land thuds, and a coin pickup chime.
 
+// Every gun's report is built from the same layers, so the differences are
+// what the ear uses to tell guns apart:
+//   crack [from Hz, to Hz, s, level]  muzzle blast / supersonic snap (wide bandpass)
+//   body  [from Hz, to Hz, s, level]  the weight of the blast (lowpass sweep)
+//   thump [Hz, s, level]              the punch in the chest (sine, pitch falls)
+//   ring  [Hz, to Hz, s, level, wave] metal resonance or a projectile's whistle
+//   tail  [Hz, s, level]              the air carrying the shot away
+//   echo  [[delay s, level], ...]     slap-back off trees and hills, outdoors only
+//   mech  [[t, Hz, s, level, Q], ...] the action cycling, heard only at the gun
+// Automatic guns keep to one mech click and short tails: they fire ten times a
+// second, so every layer is paid for on every round.
 const GUN_REPORTS = {
-  pistol: [0.105, 4600, 1150, 187, 0.48, 0.18, 0.28],
-  marshal: [0.153, 3900, 840, 146, 0.61, 0.27, 0.44],
-  smg: [0.075, 5100, 1400, 218, 0.35, 0.13, 0.18],
-  courier: [0.066, 6100, 1650, 233, 0.37, 0.10, 0.17],
-  shotgun: [0.235, 2850, 470, 92, 0.65, 0.42, 0.55],
-  breach: [0.171, 3350, 610, 111, 0.58, 0.32, 0.41],
-  rifle: [0.140, 5300, 970, 151, 0.55, 0.24, 0.39],
-  sentinel: [0.126, 5700, 1120, 166, 0.50, 0.20, 0.32],
-  dmr: [0.175, 5200, 730, 127, 0.61, 0.33, 0.52],
-  surveyor: [0.210, 6000, 580, 104, 0.67, 0.39, 0.69],
-  lmg: [0.150, 3900, 650, 115, 0.57, 0.33, 0.43],
-  // A planted turret: a braced, belt-fed autocannon heard from across a
-  // compound. Tighter and drier than a handheld gun's report - it is not
-  // shouldered, so what reaches you is the crack and almost no punch, and the
-  // tail is short because the gun stays where it was planted.
-  sentry: [0.070, 6200, 1500, 196, 0.30, 0.09, 0.12]
+  // 9 mm service pistol: a quick, mid-bright pop, little weight, a slide that
+  // snaps back and forward, and a brass case tinkling down a moment later.
+  pistol: { crack: [4200, 1500, 0.028, 0.46], body: [2400, 260, 0.09, 0.28], thump: [180, 0.07, 0.26],
+    tail: [900, 0.26, 0.07], echo: [[0.16, 0.035]],
+    mech: [[0.035, 2900, 0.025, 0.06, 5], [0.052, 1900, 0.02, 0.045, 4], [0.32, 5200, 0.04, 0.025, 14]] },
+  // .50 hand cannon: a deep bark with a steel frame that rings after it,
+  // a heavier, slower slide and a fat case hitting the ground.
+  marshal: { crack: [3300, 800, 0.05, 0.6], body: [1500, 160, 0.17, 0.42], thump: [128, 0.13, 0.5],
+    ring: [2150, 1980, 0.18, 0.035, 'triangle'], tail: [700, 0.48, 0.1], echo: [[0.2, 0.06]],
+    mech: [[0.05, 2100, 0.035, 0.08, 4], [0.078, 1300, 0.03, 0.07, 3], [0.4, 4300, 0.05, 0.03, 12]] },
+  // Open-bolt SMG: small papery cracks, and the low clack of the bolt slamming
+  // home is what makes a burst chatter rather than buzz.
+  smg: { crack: [5600, 2200, 0.018, 0.34], body: [2800, 420, 0.055, 0.2], thump: [230, 0.04, 0.16],
+    tail: [1100, 0.14, 0.05], echo: [[0.12, 0.02]], mech: [[0.012, 1150, 0.03, 0.07, 2.5]] },
+  // Flechette PDW: the thinnest, brightest crack of the lot, and the darts
+  // leave a falling whistle - a zip, not a bang.
+  courier: { crack: [7200, 3600, 0.014, 0.3], crackQ: 1.6, body: [3400, 700, 0.04, 0.14], thump: [260, 0.03, 0.1],
+    ring: [5400, 2400, 0.06, 0.03, 'triangle'], tail: [1500, 0.11, 0.045], echo: [[0.1, 0.015]],
+    mech: [[0.01, 3300, 0.015, 0.05, 6]] },
+  // 12-gauge pump: a wide, low boom with the longest body, rolling off the
+  // hills, then the pump racked back (dull) and slammed home (bright) in time
+  // with the viewmodel (weapons.js racks it 0.38-0.6 s after the shot).
+  shotgun: { crack: [2600, 500, 0.06, 0.62], body: [1100, 90, 0.32, 0.55], thump: [88, 0.24, 0.62],
+    tail: [620, 0.75, 0.13], echo: [[0.28, 0.08]],
+    mech: [[0.42, 1500, 0.07, 0.15, 2.5], [0.55, 2200, 0.06, 0.17, 3]] },
+  // Short-barrel breaching shotgun: less weight, much more blast - a harsher,
+  // brighter bang that dies sooner, and a shorter, snappier pump.
+  breach: { crack: [3400, 700, 0.045, 0.66], body: [1600, 140, 0.22, 0.5], thump: [104, 0.17, 0.52],
+    tail: [800, 0.45, 0.11], echo: [[0.22, 0.06]],
+    mech: [[0.41, 1750, 0.05, 0.14, 3], [0.52, 2600, 0.045, 0.16, 3.5]] },
+  // 5.56 assault rifle: a sharp supersonic snap over a mid body, one bolt
+  // carrier clack per round, a medium tail that carries.
+  rifle: { crack: [6400, 2000, 0.022, 0.5], body: [2600, 300, 0.11, 0.3], thump: [150, 0.08, 0.34],
+    tail: [850, 0.38, 0.08], echo: [[0.2, 0.045]], mech: [[0.03, 1800, 0.03, 0.07, 3]] },
+  // .30 patrol carbine: rounder and lower than the rifle, and the gas system
+  // leaves a short steel ping - the carbine's signature.
+  sentinel: { crack: [5000, 1400, 0.03, 0.5], body: [2000, 220, 0.13, 0.34], thump: [140, 0.1, 0.38],
+    ring: [1650, 1600, 0.14, 0.03, 'triangle'], tail: [800, 0.42, 0.085], echo: [[0.22, 0.05]],
+    mech: [[0.04, 2300, 0.03, 0.08, 4]] },
+  // 7.62 marksman rifle: a hard crack over a heavy boom and a long tail, and a
+  // big bolt that clacks lower than the rifle's.
+  dmr: { crack: [6800, 1300, 0.032, 0.6], body: [1700, 170, 0.18, 0.44], thump: [118, 0.14, 0.48],
+    tail: [720, 0.6, 0.1], echo: [[0.26, 0.07]], mech: [[0.045, 1500, 0.04, 0.1, 3]] },
+  // Bolt-action precision rifle: the loudest snap, a deep thump, thunder
+  // rolling back twice off the island, then the bolt worked by hand.
+  surveyor: { crack: [7600, 1100, 0.04, 0.68], body: [1400, 120, 0.22, 0.48], thump: [100, 0.18, 0.55],
+    tail: [640, 0.85, 0.12], echo: [[0.34, 0.08], [0.72, 0.035]],
+    mech: [[0.5, 1300, 0.05, 0.11, 3], [0.66, 2000, 0.045, 0.13, 4]] },
+  // Belt-fed LMG: chunky low-mid rounds, a heavy bolt and the links of the
+  // belt rattling through the feed tray.
+  lmg: { crack: [4300, 1000, 0.03, 0.5], body: [1500, 180, 0.13, 0.42], thump: [108, 0.11, 0.45],
+    tail: [700, 0.42, 0.09], echo: [[0.22, 0.05]],
+    mech: [[0.015, 950, 0.035, 0.08, 2.5], [0.04, 4200, 0.02, 0.04, 7]] },
+  // A planted turret: braced, so the crack arrives with almost no punch, and
+  // the receiver housing clangs on every round - a machine, not a person.
+  sentry: { crack: [6000, 2600, 0.016, 0.34], body: [2600, 500, 0.06, 0.2], thump: [200, 0.05, 0.16],
+    ring: [880, 620, 0.09, 0.05, 'square'], tail: [1300, 0.15, 0.05], echo: [[0.12, 0.02]] }
 };
 
 export class AudioEngine {
@@ -171,6 +223,48 @@ export class AudioEngine {
     rainSrc.connect(this.rainCut).connect(this.rainTop).connect(this.rainGain).connect(this.ambBus);
     rainSrc.start();
 
+    // Distant roar: the same bed played at half speed, from another point in
+    // the loop, under a low cut-off - the body of a downpour over the whole
+    // island, which only a heavy squall brings up.
+    const roarSrc = ctx.createBufferSource();
+    roarSrc.buffer = this.rainNoise;
+    roarSrc.loop = true;
+    roarSrc.playbackRate.value = 0.5;
+    const roarLp = ctx.createBiquadFilter();
+    roarLp.type = 'lowpass';
+    roarLp.frequency.value = 380;
+    this.rainLow = ctx.createGain();
+    this.rainLow.gain.value = 0;
+    roarSrc.connect(roarLp).connect(this.rainLow).connect(this.ambBus);
+    roarSrc.start(0, 4.1);
+
+    // Close patter: thousands of tiny drop strikes baked into a 9.7 s loop
+    // (not a multiple of the bed's 11.3 s), so the dense fizz of near rain
+    // costs one buffer source instead of a node per drop. The discrete hits
+    // in drop() ride on top as the nearest, loudest drops.
+    const patLen = Math.floor(ctx.sampleRate * 9.7);
+    const patter = ctx.createBuffer(1, patLen, ctx.sampleRate);
+    const pd = patter.getChannelData(0);
+    for (let n = Math.floor(9.7 * 700); n > 0; n--) {
+      const at = Math.floor(Math.random() * patLen);
+      const a = Math.pow(Math.random(), 2.2) * (Math.random() < 0.5 ? 1 : -1);
+      const decay = 20 + Math.random() * 140; // samples: a tick or a small splat
+      for (let k = 0, end = Math.min(patLen - at, decay * 5); k < end; k++) {
+        pd[at + k] += a * Math.exp(-k / decay) * (Math.random() * 2 - 1);
+      }
+    }
+    const patSrc = ctx.createBufferSource();
+    patSrc.buffer = patter;
+    patSrc.loop = true;
+    this.rainPatF = ctx.createBiquadFilter();
+    this.rainPatF.type = 'bandpass';
+    this.rainPatF.frequency.value = 2600;
+    this.rainPatF.Q.value = 0.6;
+    this.rainPat = ctx.createGain();
+    this.rainPat.gain.value = 0;
+    patSrc.connect(this.rainPatF).connect(this.rainPat).connect(this.ambBus);
+    patSrc.start();
+
     this.ctx = ctx; // set only after everything initialized cleanly
   }
 
@@ -181,18 +275,28 @@ export class AudioEngine {
 
   // Rain level, straight from World.rain. Ramped because the world damps it
   // too: a squall should swell in, not switch on.
-  setRain(level) {
+  // shelter: World.shelter, 1 under a roof slab (already damped by the world).
+  setRain(level, shelter = 0) {
     this.rainL = level;
+    this.rainShelter = shelter;
     if (!this.ctx || !this.rainGain) return;
     const now = this.ctx.currentTime;
+    const wet = level > 0.02;
     // Half the old sheet level: at 0.44 the wash sat over every other
     // ambience track, and the drop patter below - not the wash - is what has
-    // to carry the sense of rain.
-    const target = level <= 0.02 ? 0 : 0.07 + 0.15 * level;
+    // to carry the sense of rain. Under a roof the sheet is outside the walls.
+    const target = wet ? (0.07 + 0.15 * level) * (1 - 0.4 * shelter) : 0;
     this.rainGain.gain.cancelScheduledValues(now);
     this.rainGain.gain.linearRampToValueAtTime(target, now + 0.15);
     // heavier rain loses more of the top end (the classic wash)
     this.rainCut.frequency.setTargetAtTime(700 + 1400 * (1 - level), now, 0.2);
+    // a roof between you and the rain takes the top off everything
+    this.rainTop?.frequency.setTargetAtTime(6500 - 5000 * shelter, now, 0.2);
+    this.rainLow?.gain.setTargetAtTime(wet ? 0.13 * level ** 1.5 * (1 + 0.6 * shelter) : 0, now, 0.3);
+    // outdoors the patter is bright strikes all around; indoors it is the
+    // roof drumming overhead, lower and closer
+    this.rainPat?.gain.setTargetAtTime(wet ? (0.05 + 0.2 * level) * (1 - 0.25 * shelter) : 0, now, 0.2);
+    this.rainPatF?.frequency.setTargetAtTime(2600 - 1900 * shelter, now, 0.2);
   }
 
   // Called every frame; schedules sparse ambient chirps.
@@ -222,12 +326,26 @@ export class AudioEngine {
     }
   }
 
-  // One raindrop landing: a tight bandpass tick for the strike, and a lower,
-  // longer hit for the same drop's weight. The tick is the majority, so a
-  // downpour reads as a surface being struck rather than as hiss.
+  // One near raindrop: mostly a tight bandpass tick off something hard, some
+  // duller thuds into soil and leaves, and now and then a drop into a puddle -
+  // a resonant noise chirp rising in pitch, the bubble's "plink". Under a roof
+  // the near drops are the roof itself being drummed, with the odd drip.
   drop() {
     const r = this.rainL;
-    if (Math.random() < 0.7) {
+    const pan = Math.random() * 1.6 - 0.8;
+    const roll = Math.random();
+    if (this.rainShelter > 0.5 && roll < 0.85) {
+      this.noiseHit({ dur: 0.03 + Math.random() * 0.05, vol: 0.03 + 0.07 * r, type: 'lowpass',
+        freq: 250 + Math.random() * 350, q: 2, pan, bus: this.ambBus });
+      return;
+    }
+    if (roll > 0.82 || this.rainShelter > 0.5) {
+      const f = 1300 + Math.random() * 1900;
+      this.noiseHit({ dur: 0.05 + Math.random() * 0.05, vol: 0.05 + 0.05 * r, type: 'bandpass',
+        freq: f, freqEnd: f * 1.9, q: 14, pan, bus: this.ambBus });
+      return;
+    }
+    if (roll < 0.58) {
       this.noiseHit({
         dur: 0.02 + Math.random() * 0.05,
         vol: 0.04 + 0.09 * r,
@@ -235,7 +353,7 @@ export class AudioEngine {
         freq: 1200 + Math.random() * 3400,
         freqEnd: 700 + Math.random() * 1500,
         q: 2.5 + Math.random() * 2.5,
-        pan: Math.random() * 1.6 - 0.8,
+        pan,
         bus: this.ambBus
       });
     } else {
@@ -245,7 +363,7 @@ export class AudioEngine {
         type: 'lowpass',
         freq: 380 + Math.random() * 420,
         q: 1.4,
-        pan: Math.random() * 1.6 - 0.8,
+        pan,
         bus: this.ambBus
       });
     }
@@ -413,25 +531,49 @@ export class AudioEngine {
     o.stop(s + dur + 0.05);
   }
 
-  gun(kind, { distance = 0, pan = 0, covered = false } = {}) {
+  // forged: the upgraded gun keeps its voice but is pitched down, punches
+  // harder, carries further and gets a sub-bass drop under the thump.
+  gun(kind, { distance = 0, pan = 0, covered = false, forged = false } = {}) {
     if (!this.ctx) return;
     const gain = (0.94 + Math.random() * 0.12) / (1 + distance * 0.11);
+    const air = 1 / (1 + distance * 0.016); // distance eats the top end first
+    const low = forged ? 0.86 : 1;
+    const heft = forged ? 1.25 : 1;
     if (kind === 'plasma') {
-      this.tone({ dur: 0.32, vol: 0.26 * gain, type: 'sawtooth', freq: 1440, freqEnd: 120 });
-      this.noiseHit({ dur: 0.16, vol: 0.14 * gain, type: 'highpass', freq: 2800, pan });
+      // Not a gunshot: an ionised crackle, two detuned saws diving together
+      // (the beating is the "wub"), and the discharge thump underneath.
+      this.noiseHit({ dur: 0.18, vol: 0.16 * gain, type: 'bandpass', freq: 3600 * air, freqEnd: 900, q: 3, pan });
+      this.tone({ dur: 0.34 * heft, vol: 0.2 * gain, type: 'sawtooth', freq: 1440 * low, freqEnd: 110, pan });
+      this.tone({ dur: 0.3 * heft, vol: 0.1 * gain, type: 'square', freq: 1475 * low, freqEnd: 150, pan });
+      this.tone({ dur: 0.22, vol: 0.28 * gain * heft, freq: 160 * low, freqEnd: 48, pan });
       return;
     }
-    const [duration, crack, body, low, snap, punch, tail] = GUN_REPORTS[kind] ?? GUN_REPORTS.pistol;
-    const air = 1 / (1 + distance * 0.016);
-    this.noiseHit({ dur: 0.035 + duration * 0.14, vol: snap * gain, freq: crack * air, freqEnd: body * air, pan });
-    this.noiseHit({ t: 0.007, dur: duration, vol: punch * gain * 0.65, freq: body * 1.6, freqEnd: 130, pan });
-    this.tone({ dur: duration * 0.74, vol: punch * gain, freq: low, freqEnd: low * 0.38, pan });
-    this.noiseHit({ t: covered ? 0.036 : 0.071, dur: tail, vol: gain * (covered ? 0.12 : 0.072),
-      freq: covered ? 1450 : 840, freqEnd: 145, pan: pan * 0.76 });
-    if (distance < 3) {
-      const pump = kind === 'shotgun' || kind === 'breach';
-      this.noiseHit({ t: pump ? 0.43 : 0.043, dur: pump ? 0.10 : 0.027, vol: pump ? 0.16 : 0.054,
-        type: 'bandpass', freq: pump ? 1700 : 2550, q: 2.2, pan });
+    const p = GUN_REPORTS[kind] ?? GUN_REPORTS.pistol;
+    const j = 0.96 + Math.random() * 0.08; // no two rounds quite alike
+    const [c0, c1, cd, cv] = p.crack;
+    this.noiseHit({ dur: cd, vol: cv * gain, type: 'bandpass', freq: c0 * air, freqEnd: c1 * air, q: p.crackQ ?? 0.8, pan });
+    const [b0, b1, bd, bv] = p.body;
+    this.noiseHit({ t: 0.003, dur: bd * heft, vol: bv * gain, freq: b0 * air * low * j, freqEnd: b1 * low, pan });
+    const [tf, td, tv] = p.thump;
+    this.tone({ dur: td * heft, vol: tv * gain * (forged ? 1.1 : 1), freq: tf * low * j, freqEnd: tf * low * 0.4, attack: 0.003, pan });
+    if (forged) this.tone({ t: 0.012, dur: td * 1.8, vol: tv * gain * 0.3, freq: tf * 0.5, freqEnd: tf * 0.22, attack: 0.004, pan });
+    if (p.ring) {
+      const [rf, re, rd, rv, wave] = p.ring;
+      this.tone({ t: 0.004, dur: rd, vol: rv * gain, type: wave, freq: rf * low, freqEnd: re * low, pan });
+    }
+    const [lf, ld, lv] = p.tail;
+    if (covered) {
+      // indoors: a bright early reflection, then a short boxy room ring
+      this.noiseHit({ t: 0.012, dur: ld * 0.55 * heft, vol: lv * gain * 1.7, type: 'bandpass',
+        freq: lf * 1.8, freqEnd: lf * 0.4, q: 0.9, pan: pan * 0.5 });
+    } else {
+      this.noiseHit({ t: 0.05, dur: ld * heft, vol: lv * gain, freq: lf * air, freqEnd: 120, pan: pan * 0.76 });
+      for (const [delay, level] of p.echo) {
+        this.noiseHit({ t: delay, dur: ld * 0.7 * heft, vol: level * gain, freq: lf * 0.6 * air, freqEnd: 110, pan: -pan * 0.4 });
+      }
+    }
+    if (distance < 3 && p.mech) {
+      for (const [t, f, d, v, q] of p.mech) this.noiseHit({ t, dur: d, vol: v, type: 'bandpass', freq: f, q, pan });
     }
   }
 

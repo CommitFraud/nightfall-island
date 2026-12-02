@@ -931,7 +931,7 @@ engine.addSystem({ name: 'effects', update(f) { effects.update(f.dt); } });
 engine.addSystem({ name: 'hud', phase: 'present', update(f) {
   hud.update(f.realDt, camera);
   audio.setDay(world.day);
-  audio.setRain(world.rain);
+  audio.setRain(world.rain, world.shelter);
   audio.ambience(f.dt);
   hud.tickFps(f.realDt);
   // Dynamic crosshair: the gap reflects current weapon spread.
