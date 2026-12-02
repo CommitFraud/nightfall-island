@@ -153,7 +153,7 @@ export class HUD {
       this.put('prompt-d', this.el.prompt, 'display', 'none');
       return;
     }
-    let html = `<kbd>${this.useBinding || 'E'}</kbd>${pr.text}`;
+    let html = `<kbd>${this.useBinding || 'F'}</kbd>${pr.text}`;
     if (pr.cost) html += `<span class="cost${pr.cost > points ? ' poor' : ''}">${pr.cost}</span>`;
     this.put('prompt-h', this.el.prompt, 'html', html);
     this.put('prompt-d', this.el.prompt, 'display', 'block');

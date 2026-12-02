@@ -478,9 +478,9 @@ function updateBindingHints() {
   keys.clear();
   heldInputs.clear();
   weapons.trigger = weapons.triggerPressed = weapons.ads = false;
-  hud.useBinding = bindings.label('KeyE', true);
-  const move = ['KeyW', 'KeyA', 'KeyS', 'KeyD'].map((id) => bindings.label(id, true)).join(' / ');
-  $('hint').textContent = `${move} move · ${bindings.label('Mouse0', true)} fire · ${bindings.label('Mouse2', true)} aim · ${bindings.label('KeyR', true)} reload · ${hud.useBinding} use · Esc pause`;
+  hud.useBinding = bindings.label('interact', true);
+  const move = ['moveForward', 'moveLeft', 'moveBack', 'moveRight'].map((id) => bindings.label(id, true)).join(' / ');
+  $('hint').textContent = `${move} move · ${bindings.label('fire', true)} fire · ${bindings.label('ads', true)} aim · ${bindings.label('reload', true)} reload · ${hud.useBinding} use · Esc pause`;
 }
 const keybindMenu = new KeyBindingMenu(bindings, $('keyBindingList'), $('keyBindingStatus'), updateBindingHints);
 updateBindingHints();
@@ -587,19 +587,19 @@ function refreshInput() {
 function handleMouseAction(action, held, repeat = false) {
   if (held) keys.add(action);
   else keys.delete(action);
-  if (action === 'Mouse0') {
+  if (action === 'fire') {
     weapons.trigger = held && canAct();
     if (weapons.trigger && !repeat) weapons.triggerPressed = true;
   }
-  if (action === 'Mouse2') weapons.ads = held && canAct();
+  if (action === 'ads') weapons.ads = held && canAct();
   if (!held || repeat || !canAct()) return;
-  if (action === 'KeyR') weapons.reload();
-  if (action === 'KeyE') game.interact();
-  if (action === 'KeyV') weapons.melee();
-  if (action === 'KeyB') weapons.sidearmKey();
-  if (action === 'KeyG') weapons.throwGrenade();
-  if (action === 'Digit1') weapons.select(0);
-  if (action === 'Digit2') weapons.select(1);
+  if (action === 'reload') weapons.reload();
+  if (action === 'interact') game.interact();
+  if (action === 'melee') weapons.melee();
+  if (action === 'sidearm') weapons.sidearmKey();
+  if (action === 'throw') weapons.throwGrenade();
+  if (action === 'slot1') weapons.select(0);
+  if (action === 'slot2') weapons.select(1);
 }
 
 function pressBoundInput(code, action, repeat) {
@@ -626,7 +626,7 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'Escape' && (pages.settings.hidden === false || pages.controls.hidden === false)) showPage(backPage);
     return;
   }
-  if (net.connected && chatForm.hidden && action === 'KeyT') {
+  if (net.connected && chatForm.hidden && action === 'chat') {
     e.preventDefault();
     openChat();
     return;
@@ -809,7 +809,7 @@ function frame(realDt, render = true, elapsed = realDt) {
   player.update(dt, inputMode === 'mouse' && canAct() ? keys : noKeys, world.day, motion);
   touch.jumpQueued = false;
   world.update(dt, player.pos, camera);
-  game.useHeld = canAct() && (inputMode === 'mouse' ? keys.has('KeyE') || keys.has('KeyF')
+  game.useHeld = canAct() && (inputMode === 'mouse' ? keys.has('interact')
     : touchMode ? touch.held.has('use') : !!padMotion?.use);
   if (!waiting) game.update(dt, paused && !net.connected ? 0 : elapsed);
   // Zombies are the only casters that can move between frames; tell the world

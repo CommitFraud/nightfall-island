@@ -3,13 +3,15 @@ export const INPUT_NAMES = { mouse: 'Mouse & keyboard', controller: 'Controller'
 const ACTIONS = ['Move', 'Look', 'Sprint', 'Jump / swim up', 'Aim down sights', 'Fire', 'Reload',
   'Swap weapon', 'Melee', 'Draw sidearm', 'Throw grenade', 'Use / hold to repair or revive', 'Chat', 'Pause / resume', 'Crouch'];
 const MAPPINGS = {
-  mouse: ['WASD / arrow keys', 'Mouse', 'Shift', 'Space', 'Right click', 'Left click', 'R', '1 / 2 / wheel', 'V / Q', 'B', 'G', 'E / F', 'T / Enter', 'Esc', 'Hold C'],
+  mouse: ['WASD / arrow keys', 'Mouse', 'Shift', 'Space', 'Right click', 'Left click', 'R', '1 / 2 / wheel', 'E', 'Q', 'G', 'F', 'Enter', 'Esc', 'Hold C'],
   xbox: ['Left stick', 'Right stick', 'Click left stick to toggle', 'A', 'LT', 'RT', 'X', 'RB', 'Click right stick', 'Back', 'Left bumper', 'Y', 'D-pad ↑', 'Menu ☰', 'B to toggle'],
   ps5: ['Left stick', 'Right stick', 'L3 to toggle', 'Cross', 'L2', 'R2', 'Square', 'R1', 'R3', 'Select', 'L1', 'Triangle', 'D-pad ↑', 'Options', 'Circle to toggle'],
   standard: ['Left stick', 'Right stick', 'Click left stick to toggle', 'Bottom button', 'Left trigger', 'Right trigger', 'Left face button', 'Right bumper', 'Click right stick', 'Back button', 'Left bumper', 'Top button', 'D-pad ↑', 'Start / Menu', 'Right face button to toggle'],
   touch: ['Drag anywhere in the lower left', 'Drag the right side or swipe on Fire', 'Tap Sprint to toggle', 'Tap Jump', 'Tap Aim to toggle', 'Hold Fire', 'Tap Reload', 'Tap Swap', 'Tap Melee', 'Tap Knife', 'Tap Throw', 'Tap or hold Use', 'Tap Chat', 'Tap Menu', 'Tap Crouch to toggle']
 };
-const GUIDE_KEYS = ['KeyW', null, 'ShiftLeft', 'Space', 'Mouse2', 'Mouse0', 'KeyR', null, 'KeyV', 'KeyB', 'KeyG', 'KeyE', 'KeyT', null, 'KeyC'];
+// Binding ids, not key codes: the guide asks "what is this action bound to".
+const GUIDE_KEYS = ['moveForward', null, 'sprint', 'jump', 'ads', 'fire', 'reload',
+  null, 'melee', 'sidearm', 'throw', 'interact', 'chat', null, 'crouch'];
 
 export function showControlGuide(mode, controller, bindings) {
   const pad = controller.pad;
@@ -40,10 +42,10 @@ export function showControlGuide(mode, controller, bindings) {
     const key = GUIDE_KEYS[i];
     binding.textContent = mode === 'mouse' && bindings && key ? bindings.label(key) : MAPPINGS[type][i];
     if (mode === 'mouse' && bindings && i === 0) {
-      binding.textContent = ['KeyW', 'KeyS', 'KeyA', 'KeyD'].map((id) => bindings.label(id, true)).join(' / ');
+      binding.textContent = ['moveForward', 'moveBack', 'moveLeft', 'moveRight'].map((id) => bindings.label(id, true)).join(' / ');
     }
     if (mode === 'mouse' && bindings && i === 7) {
-      binding.textContent = `${bindings.label('Digit1')} / ${bindings.label('Digit2')} / wheel`;
+      binding.textContent = `${bindings.label('slot1')} / ${bindings.label('slot2')} / wheel`;
     }
     row.append(name, binding);
     return row;

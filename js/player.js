@@ -207,10 +207,13 @@ export class Player {
     if (this._dir.lengthSq() > 1e-6) this._dir.normalize();
     this._right.crossVectors(this._dir, UP);
 
-    const f = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) - (motion?.y || 0);
-    const s = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) + (motion?.x || 0);
-    const shift = keys.has('ShiftLeft') || keys.has('ShiftRight');
-    const crouchInput = !!(motion?.crouch || keys.has('KeyC'));
+    // `keys` holds bound action ids (see keybinds.js DEFAULT_BINDINGS), not
+    // key codes: the aliasing from arrows or Right Shift already happened in
+    // the bindings layer.
+    const f = (keys.has('moveForward') ? 1 : 0) - (keys.has('moveBack') ? 1 : 0) - (motion?.y || 0);
+    const s = (keys.has('moveRight') ? 1 : 0) - (keys.has('moveLeft') ? 1 : 0) + (motion?.x || 0);
+    const shift = keys.has('sprint');
+    const crouchInput = !!(motion?.crouch || keys.has('crouch'));
     const lowCeiling = this.crouched && this.world.buildings.ceilingAt(this.pos.x, this.pos.z,
       this.pos.y + CROUCH_EYE) < this.pos.y + EYE + 0.04;
     this.crouched = !this.swimming && (crouchInput || lowCeiling);
@@ -283,7 +286,7 @@ export class Player {
     const groundY = Math.max(this.world.floorAt(this.pos), FLOAT_Y);
     this.swimming = terrainY < FLOAT_Y;
     const onStairs = this.world.buildings.onStairs(this.pos, groundY);
-    const pressedJump = keys.has('Space') || !!motion?.jump;
+    const pressedJump = keys.has('jump') || !!motion?.jump;
     const jump = pressedJump && (!this.jumpHeld || this.swimming) && this.grounded && !this.crouched;
     this.jumpHeld = pressedJump;
     const stepDown = onStairs && this.grounded && !jump && this.pos.y - groundY <= 0.34;

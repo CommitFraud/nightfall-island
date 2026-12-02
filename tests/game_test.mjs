@@ -169,19 +169,29 @@ check(isMelee('melee') && SIDEARM_IDS.every(isMelee) && !isMelee('rifle') && !is
 const persist = new Map();
 const storage = { getItem: (key) => persist.get(key), setItem: (key, value) => persist.set(key, value) };
 const bindings = new KeyBindings(storage);
-check(bindings.action('KeyB') === 'KeyB' && bindings.action('KeyG') === 'KeyG', 'The kit keys are bound by default');
+// The layout is Call of Duty's PC one, so the keys themselves are worth
+// pinning: an action silently moving off its CoD key is the thing a player
+// notices first and the thing a refactor is most likely to break.
+const primary = (id) => DEFAULT_BINDINGS[id]?.[1];
+check(primary('melee') === 'KeyE' && primary('interact') === 'KeyF', 'Melee is E and use is F, as in Call of Duty');
+check(primary('throw') === 'KeyG' && primary('sidearm') === 'KeyQ', 'Lethal equipment is G and tactical equipment is Q');
+check(primary('chat') === 'Enter' && primary('reload') === 'KeyR' && primary('crouch') === 'KeyC',
+  'Chat is Enter, reload R, crouch C');
+check(primary('slot1') === 'Digit1' && primary('slot2') === 'Digit2', 'Weapon slots stay on 1 and 2');
 {
   const keys = Object.values(DEFAULT_BINDINGS).flat();
   check(new Set(keys).size === keys.length, 'No two default bindings share a key');
+  check(Object.keys(DEFAULT_BINDINGS).every((id) => !/^(Key|Digit|Arrow|Mouse|Space|Shift|Enter)/.test(id)),
+    'Binding ids name actions, not keys');
 }
-check(bindings.action('ArrowUp') === 'KeyW', 'Default direction aliases work');
-check(bindings.bind('KeyW', 'KeyR') && bindings.action('KeyR') === 'KeyW' && bindings.action('KeyW') === 'KeyR',
+check(bindings.action('ArrowUp') === 'moveForward', 'Default direction aliases work');
+check(bindings.bind('moveForward', 'KeyR') && bindings.action('KeyR') === 'moveForward' && bindings.action('KeyW') === 'reload',
   'Rebinding an occupied key swaps the previous key');
-check(bindings.bind('Mouse0', 'Mouse4'), 'Mouse buttons can be bound');
-check(!bindings.bind('Mouse0', 'Escape'), 'Escape stays reserved for the menu');
-check(new KeyBindings(storage).action('Mouse4') === 'Mouse0', 'Bindings survive a reload');
+check(bindings.bind('fire', 'Mouse4'), 'Mouse buttons can be bound');
+check(!bindings.bind('fire', 'Escape'), 'Escape stays reserved for the menu');
+check(new KeyBindings(storage).action('Mouse4') === 'fire', 'Bindings survive a reload');
 bindings.reset();
-check(bindings.action('Mouse0') === 'Mouse0' && bindings.action('Mouse4') === undefined, 'Reset restores defaults');
+check(bindings.action('Mouse0') === 'fire' && bindings.action('Mouse4') === undefined, 'Reset restores defaults');
 const local = new LocalSplitInputs(['keyboard', 2, 6, 9]);
 const pad = (index, axis, pressed) => ({
   index, connected: true, axes: [axis, 0, 0, 0], id: 'Xbox test device', mapping: 'standard',
